@@ -51,11 +51,15 @@ light = "Light"
 strong = "Strong"
 seconds = "{v} s"                   # {v} is replaced by the number, e.g. "1.5 s"
 
-[toolbar]
-video = "Video"                     # keep refreshing at full speed
+[toolbar]                           # tooltips on the panel toolbar
+video = "Video mode"                # keep refreshing at full speed
 keyboard = "Keyboard"
-pin = "Pin"                         # carry the panel on your other hand
-pinned = "Pinned"
+pin = "Pin to hand"                 # carry the panel on your other hand
+unpin = "Unpin"
+switch = "Switch / swap"            # show another source here, or swap panels
+lock = "Lock (view only)"
+unlock = "Unlock"
+close = "Close"
 
 [keyboard]
 close = "Close"

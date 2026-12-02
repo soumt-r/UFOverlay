@@ -267,7 +267,9 @@ struct Panel {
     tb_until: Instant,
     buttons: Vec<ui::Button>,
     /// (live, kb_open, attached, locked) the toolbar image currently shows.
-    tb_drawn: Option<(bool, bool, bool, bool)>,
+    tb_drawn: Option<(bool, bool, bool, bool, Option<ui::Action>)>,
+    /// Toolbar button under a pointer (tooltip + highlight).
+    tb_hover: Option<ui::Action>,
 }
 
 impl Panel {
@@ -282,7 +284,7 @@ impl Panel {
         }
     }
     fn tb_w(&self) -> f32 {
-        (self.width_m * 0.3).clamp(0.16, 0.34)
+        (self.width_m * 0.25).clamp(0.22, 0.30)
     }
     fn tb_h(&self) -> f32 {
         self.tb_w() * ui::TB_H as f32 / ui::TB_W as f32
@@ -746,12 +748,13 @@ impl App {
         let _ = fps;
         let pinned = self.panels[i].attached.is_some();
         let locked = self.panels[i].locked;
-        let (canvas, buttons) = ui::toolbar(&ui::ToolbarState { live: self.panels[i].live, kb_open, pinned, locked });
+        let hover = self.panels[i].tb_hover;
+        let (canvas, buttons) = ui::toolbar(&ui::ToolbarState { live: self.panels[i].live, kb_open, pinned, locked, hover });
         let tb = self.panels[i].tb;
         self.set_image(tb, &canvas);
         let p = &mut self.panels[i];
         p.buttons = buttons;
-        p.tb_drawn = Some((p.live, kb_open, pinned, locked));
+        p.tb_drawn = Some((p.live, kb_open, pinned, locked, hover));
     }
 
     fn spawn(&mut self, src: Source, near: Option<Mat34>) {
@@ -818,6 +821,7 @@ impl App {
             tb_until: now + Duration::from_secs(3),
             buttons: Vec::new(),
             tb_drawn: None,
+            tb_hover: None,
         });
         let i = self.panels.len() - 1;
         self.apply_panel_tf(i);
@@ -1046,14 +1050,25 @@ impl App {
         }
     }
 
+    fn toolbar_button_at(&self, i: usize, u: f32) -> Option<ui::Action> {
+        let px = (u * ui::TB_W as f32) as u32;
+        self.panels[i].buttons.iter().find(|b| px >= b.x0 && px < b.x1).map(|b| b.action)
+    }
+
     /// Show a panel's toolbar only while it is being pointed at / held.
     fn update_toolbars(&mut self) {
         let now = Instant::now();
         for i in 0..self.panels.len() {
+            // Which button (if any) a pointer is resting on, for the tooltip.
+            let id = self.panels[i].id;
+            self.panels[i].tb_hover = self.hands.iter().find_map(|h| match h.target {
+                Some(Target::Toolbar(tid, u, _)) if tid == id => self.toolbar_button_at(i, u),
+                _ => None,
+            });
             let p = &self.panels[i];
             let kb_here = self.kb.open && self.kb.for_panel == Some(p.id);
             let want = !self.all_hidden && (now < p.tb_until || p.held.is_some() || kb_here);
-            if want && (!p.tb_on || p.tb_drawn != Some((p.live, kb_here, p.attached.is_some(), p.locked))) {
+            if want && (!p.tb_on || p.tb_drawn != Some((p.live, kb_here, p.attached.is_some(), p.locked, p.tb_hover))) {
                 self.redraw_toolbar(i);
             }
             let p = &self.panels[i];
@@ -1777,8 +1792,7 @@ impl App {
             }
             Some(Target::Toolbar(id, u, _)) if trig_down => {
                 let Some(i) = self.panel_idx(id) else { return };
-                let px = (u * ui::TB_W as f32) as u32;
-                let hitb = self.panels[i].buttons.iter().find(|b| px >= b.x0 && px < b.x1).map(|b| b.action);
+                let hitb = self.toolbar_button_at(i, u);
                 self.haptic(h, 0.3);
                 match hitb {
                     Some(ui::Action::Live) => {

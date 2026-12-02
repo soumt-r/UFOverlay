@@ -346,8 +346,13 @@ pub struct Button {
     pub action: Action,
 }
 
-pub const TB_W: u32 = 860;
-pub const TB_H: u32 = 96;
+/// Toolbar image: a tooltip strip on top, the button pill below. One fixed
+/// size for every state, so the overlay never changes shape.
+pub const TB_W: u32 = 560;
+pub const TB_H: u32 = 150;
+const TB_TIP: f32 = 46.0;
+const TB_BTN: f32 = 80.0;
+const TB_GAP: f32 = 10.0;
 
 pub struct ToolbarState {
     pub live: bool,
@@ -356,49 +361,75 @@ pub struct ToolbarState {
     pub pinned: bool,
     /// Input locked: view only.
     pub locked: bool,
+    /// Button under a pointer: drawn lighter, with its name above it.
+    pub hover: Option<Action>,
 }
 
-/// Small pill under a panel (only while you point at it): 영상 · 키보드 · 손에 · 닫기.
+/// What a toolbar button does, for its tooltip.
+fn tooltip(a: Action, st: &ToolbarState) -> &'static str {
+    match a {
+        Action::Live => tr("toolbar.video"),
+        Action::Keyboard => tr("toolbar.keyboard"),
+        Action::Pin if st.pinned => tr("toolbar.unpin"),
+        Action::Pin => tr("toolbar.pin"),
+        Action::Switch => tr("toolbar.switch"),
+        Action::Lock if st.locked => tr("toolbar.unlock"),
+        Action::Lock => tr("toolbar.lock"),
+        Action::Close => tr("toolbar.close"),
+    }
+}
+
+/// Icon-only buttons under a panel (shown while you point at it). Hit areas
+/// reach halfway into the gaps, so there is nowhere to "miss" between them.
 pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
-    let (w, h) = (TB_W as f32, TB_H as f32);
+    let w = TB_W as f32;
     let mut c = Canvas::new(TB_W, TB_H, [0, 0, 0, 0]);
-    c.round_rect(0.0, 0.0, w, h, h / 2.0, SKY);
-    let pad = 12.0;
-    let bh = h - pad * 2.0;
-    let mut labels: Vec<Label> = Vec::new();
-    let mut buttons = Vec::new();
-    let specs: [(f32, &str, bool, Action); 6] = [
-        (188.0, tr("toolbar.video"), st.live, Action::Live),
-        (188.0, tr("toolbar.keyboard"), st.kb_open, Action::Keyboard),
-        (188.0, if st.pinned { tr("toolbar.pinned") } else { tr("toolbar.pin") }, st.pinned, Action::Pin),
-        (bh, "", false, Action::Switch),
-        (bh, "", st.locked, Action::Lock),
-        (bh, "", false, Action::Close),
+    let pill_y = TB_TIP;
+    let pill_h = TB_H as f32 - TB_TIP;
+    c.round_rect(0.0, pill_y, w, pill_h, pill_h / 2.0, SKY);
+    let actions = [
+        (Action::Live, st.live),
+        (Action::Keyboard, st.kb_open),
+        (Action::Pin, st.pinned),
+        (Action::Switch, false),
+        (Action::Lock, st.locked),
+        (Action::Close, false),
     ];
-    let mut x = pad;
-    for (bw, name, on, action) in specs {
-        let fill = if on { MINT } else { SKY_2 };
-        let fg = if on { INK } else { TEXT };
-        c.round_rect(x, pad, bw, bh, bh / 2.0, fill);
-        let is = bh * 0.46;
-        let iy = pad + (bh - is) / 2.0;
+    let n = actions.len() as f32;
+    let x0 = (w - (n * TB_BTN + (n - 1.0) * TB_GAP)) / 2.0;
+    let cy = pill_y + pill_h / 2.0;
+    let mut buttons = Vec::new();
+    let mut labels: Vec<Label> = Vec::new();
+    for (k, (action, on)) in actions.into_iter().enumerate() {
+        let x = x0 + k as f32 * (TB_BTN + TB_GAP);
+        let hovered = st.hover == Some(action);
+        let fill = match (on, hovered) {
+            (true, true) => [170, 250, 222, 255],
+            (true, false) => MINT,
+            (false, true) => SKY_3,
+            (false, false) => SKY_2,
+        };
+        c.circle(x + TB_BTN / 2.0, cy, TB_BTN / 2.0, fill);
+        let is = TB_BTN * 0.46;
+        let (ix, iy) = (x + (TB_BTN - is) / 2.0, cy - is / 2.0);
         match action {
-            Action::Live => icon_play(&mut c, x + 26.0, iy, is, if on { INK } else { MINT }),
-            Action::Keyboard => icon_keyboard(&mut c, x + 22.0, iy, is * 1.15, if on { INK } else { LAVENDER }),
-            Action::Pin => icon_pin(&mut c, x + 26.0, iy, is, if on { INK } else { BULB }),
-            Action::Switch => icon_swap(&mut c, x + (bw - is) / 2.0, iy, is, LAVENDER),
-            Action::Lock => {
-                let bg = if on { MINT } else { SKY_2 };
-                icon_lock(&mut c, x + (bw - is) / 2.0, iy, is, if on { INK } else { DIM }, bg, !on)
-            }
-            Action::Close => icon_close(&mut c, x + (bw - is) / 2.0, iy, is, CLOSE),
+            Action::Live => icon_play(&mut c, ix + is * 0.06, iy, is, if on { INK } else { MINT }),
+            Action::Keyboard => icon_keyboard(&mut c, ix - is * 0.08, iy, is * 1.16, if on { INK } else { LAVENDER }),
+            Action::Pin => icon_pin(&mut c, ix, iy, is, if on { INK } else { BULB }),
+            Action::Switch => icon_swap(&mut c, ix, iy, is, LAVENDER),
+            Action::Lock => icon_lock(&mut c, ix, iy, is, if on { INK } else { DIM }, fill, !on),
+            Action::Close => icon_close(&mut c, ix, iy, is, CLOSE),
         }
-        if !name.is_empty() {
-            let px = if name.chars().count() > 4 { 22 } else { 28 };
-            labels.push(label((x + 30.0 + is) as i32, pad as i32, (bw - 44.0 - is) as i32, bh as i32, name, px, fg, Align::Center, true));
+        if hovered {
+            let name = tooltip(action, st);
+            let tw = (name.chars().count() as f32 * 15.0 + 32.0).clamp(90.0, w);
+            let tx = (x + TB_BTN / 2.0 - tw / 2.0).clamp(0.0, w - tw);
+            c.round_rect(tx, 2.0, tw, TB_TIP - 8.0, (TB_TIP - 8.0) / 2.0, SKY);
+            labels.push(label(tx as i32, 2, tw as i32, (TB_TIP - 8.0) as i32, name, 20, TEXT, Align::Center, true));
         }
-        buttons.push(Button { x0: x as u32, x1: (x + bw) as u32, action });
-        x += bw + 8.0;
+        let left = if k == 0 { 0.0 } else { x - TB_GAP / 2.0 };
+        let right = if k + 1 == actions.len() { w } else { x + TB_BTN + TB_GAP / 2.0 };
+        buttons.push(Button { x0: left as u32, x1: right as u32, action });
     }
     text::draw_all(&mut c, &labels);
     (c, buttons)
@@ -951,12 +982,14 @@ mod tests {
 
     #[test]
     fn toolbar_buttons_hit_regions_dont_overlap() {
-        let (_, b) = toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false });
+        let (_, b) = toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, hover: None });
         assert_eq!(b.len(), 6);
+        // Hit areas tile the whole width: no gaps to miss, no overlaps.
+        assert_eq!(b[0].x0, 0);
+        assert_eq!(b.last().unwrap().x1, TB_W);
         for w in b.windows(2) {
-            assert!(w[0].x1 <= w[1].x0);
+            assert!(w[0].x1 <= w[1].x0 + 1 && w[1].x0 <= w[0].x1, "{}..{} vs {}..", w[0].x0, w[0].x1, w[1].x0);
         }
-        assert!(b.last().unwrap().x1 <= TB_W);
     }
 
     #[test]
@@ -994,7 +1027,10 @@ mod tests {
             ("YouTube - Mozilla Firefox".into(), false, true),
         ];
         save("menu.png", &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
-        save("toolbar.png", &toolbar(&ToolbarState { live: true, kb_open: false, pinned: false, locked: false }).0);
+        save(
+            "toolbar.png",
+            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: false, locked: false, hover: Some(Action::Pin) }).0,
+        );
         let rows: Vec<RowView> = crate::settings::items()
             .into_iter()
             .take(8)
@@ -1062,7 +1098,14 @@ mod tests {
             ("Claude".into(), false, true),
         ];
         write_png(&dir.join("menu.png"), &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
-        write_png(&dir.join("toolbar.png"), &toolbar(&ToolbarState { live: true, kb_open: false, pinned: true, locked: true }).0);
+        write_png(
+            &dir.join("toolbar.png"),
+            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: true, locked: true, hover: None }).0,
+        );
+        write_png(
+            &dir.join("toolbar_hover.png"),
+            &toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, hover: Some(Action::Switch) }).0,
+        );
         let mods = KbMods { shift: false, ctrl: false, alt: false };
         for (name, lcid, native) in [("ko_han", 0x12u16, true), ("ko_eng", 0x12, false), ("ja_on", 0x11, true), ("en", 0x09, false)] {
             let layout = crate::kbd::for_lcid(lcid);
@@ -1076,7 +1119,7 @@ mod tests {
             write_png(&dir.join(format!("menu_{code}.png")), &menu(&items, None, false, tr("menu.prompt")).0);
             write_png(
                 &dir.join(format!("toolbar_{code}.png")),
-                &toolbar(&ToolbarState { live: false, kb_open: true, pinned: false, locked: false }).0,
+                &toolbar(&ToolbarState { live: false, kb_open: true, pinned: false, locked: false, hover: None }).0,
             );
         }
         crate::i18n::set("ko");

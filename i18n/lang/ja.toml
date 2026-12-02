@@ -49,10 +49,14 @@ strong = "強"
 seconds = "{v}秒"
 
 [toolbar]
-video = "動画"
-keyboard = "キー入力"
-pin = "手に"
-pinned = "固定中"
+video = "動画モード"
+keyboard = "キーボード"
+pin = "手に固定"
+unpin = "固定を解除"
+switch = "画面を切り替え"
+lock = "ロック（表示のみ）"
+unlock = "ロック解除"
+close = "閉じる"
 
 [keyboard]
 close = "閉じる"

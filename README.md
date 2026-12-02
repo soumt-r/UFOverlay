@@ -33,9 +33,8 @@ It tries to do a few things well and stay out of the way.</p>
 
 ## Keeping it light
 
-The goal is to use as little as possible while you're playing: the
-executable is about 680 KB and runs on a single thread without a game engine,
-browser or UI framework.
+The goal is to use as little as possible while you're playing: it runs as a
+single process on one thread, without a game engine, browser or UI framework.
 
 Numbers from my machine (RTX 4060 Laptop, 2560×1440 @ 240 Hz desktop, release
 build). Yours will differ:
@@ -74,7 +73,7 @@ Requirements: Windows 10 (1903 or later) or 11, SteamVR, a Direct3D 11 GPU.
 | Move a panel | Point, hold grip, move; release to drop it (it turns to face your hand while you carry it) |
 | Push away / pull closer | Hold grip, stick up / down |
 | Resize | Hold a panel with one hand, grip it with the other, move your hands apart / together |
-| Panel toolbar | Shows under a panel while you point at it: **Video** (keep refreshing at full speed), **Keyboard**, **Pin** (carry it on your other hand), **⇄** (show another monitor / window here; if it's already open, the two panels swap places), **🔒** (view only), **✕** |
+| Panel toolbar | Icon buttons under a panel while you point at it (point at one to see its name): ▶ video mode (keep refreshing at full speed), ⌨ keyboard, 📍 pin to your other hand, ⇄ show another monitor / window here (if it's already open, the two panels swap places), 🔒 view only, ✕ close |
 | Gather / hide all | Buttons at the bottom of the menu |
 | Move the watch | Point at it, grip, place it (can be locked in Settings) |
 

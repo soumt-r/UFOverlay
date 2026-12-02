@@ -49,10 +49,14 @@ strong = "강하게"
 seconds = "{v}초"
 
 [toolbar]
-video = "영상"
+video = "영상 모드"
 keyboard = "키보드"
-pin = "손에"
-pinned = "붙음"
+pin = "손에 붙이기"
+unpin = "떼기"
+switch = "화면 바꾸기"
+lock = "잠금 (보기 전용)"
+unlock = "잠금 해제"
+close = "닫기"
 
 [keyboard]
 close = "닫기"
