@@ -34,6 +34,7 @@ push_speed = "押し引きの速度"
 smoothing = "手ぶれ補正"
 block_input = "指している間はゲーム入力を止める"
 key_sound = "キーボードの音"
+macro_toolbar = "サイドマクロツールバー"
 left_handed = "左利き"
 watch_size = "時計の大きさ"
 clock_24h = "24時間表示"
@@ -57,6 +58,12 @@ switch = "画面を切り替え"
 lock = "ロック（表示のみ）"
 unlock = "ロック解除"
 close = "閉じる"
+
+[side_toolbar]
+copy = "コピー (Ctrl+C)"
+paste = "貼り付け (Ctrl+V)"
+cut = "切り取り (Ctrl+X)"
+undo = "元に戻す (Ctrl+Z)"
 
 [keyboard]
 close = "閉じる"

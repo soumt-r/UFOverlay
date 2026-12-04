@@ -34,6 +34,7 @@ push_speed = "밀고 당기기 속도"
 smoothing = "손떨림 보정"
 block_input = "가리킬 때 게임 입력 막기"
 key_sound = "키보드 소리"
+macro_toolbar = "측면 매크로 툴바"
 left_handed = "왼손잡이"
 watch_size = "시계 크기"
 clock_24h = "24시간제"
@@ -57,6 +58,12 @@ switch = "화면 바꾸기"
 lock = "잠금 (보기 전용)"
 unlock = "잠금 해제"
 close = "닫기"
+
+[side_toolbar]
+copy = "복사 (Ctrl+C)"
+paste = "붙여넣기 (Ctrl+V)"
+cut = "잘라내기 (Ctrl+X)"
+undo = "실행 취소 (Ctrl+Z)"
 
 [keyboard]
 close = "닫기"

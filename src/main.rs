@@ -78,6 +78,8 @@ const KEY_REPEAT_DELAY: Duration = Duration::from_millis(450);
 const KEY_REPEAT_EVERY: Duration = Duration::from_millis(45);
 /// Key highlight "pressed" flash.
 const KEY_FLASH: Duration = Duration::from_millis(90);
+/// Side macro toolbar button "triggered" flash.
+const SIDE_FLASH: Duration = Duration::from_millis(180);
 
 const MENU_W_M: f32 = 0.40;
 /// Wrist animation frame interval (only while you look at it).
@@ -131,6 +133,7 @@ fn mat_from_12(a: &[f32; 12]) -> Mat34 {
 enum Target {
     Panel(u64, f32, f32),
     Toolbar(u64, f32, f32),
+    SideToolbar(u64, f32, f32),
     Menu(f32, f32),
     Keyboard(f32, f32),
     Settings(f32, f32),
@@ -140,7 +143,9 @@ enum Target {
 impl Target {
     fn same_object(&self, o: &Target) -> bool {
         match (self, o) {
-            (Target::Panel(a, ..), Target::Panel(b, ..)) | (Target::Toolbar(a, ..), Target::Toolbar(b, ..)) => a == b,
+            (Target::Panel(a, ..), Target::Panel(b, ..))
+            | (Target::Toolbar(a, ..), Target::Toolbar(b, ..))
+            | (Target::SideToolbar(a, ..), Target::SideToolbar(b, ..)) => a == b,
             (Target::Menu(..), Target::Menu(..))
             | (Target::Keyboard(..), Target::Keyboard(..))
             | (Target::Settings(..), Target::Settings(..))
@@ -150,7 +155,7 @@ impl Target {
     }
     fn panel_id(&self) -> Option<u64> {
         match self {
-            Target::Panel(id, ..) | Target::Toolbar(id, ..) => Some(*id),
+            Target::Panel(id, ..) | Target::Toolbar(id, ..) | Target::SideToolbar(id, ..) => Some(*id),
             _ => None,
         }
     }
@@ -270,6 +275,13 @@ struct Panel {
     tb_drawn: Option<(bool, bool, bool, bool, Option<ui::Action>)>,
     /// Toolbar button under a pointer (tooltip + highlight).
     tb_hover: Option<ui::Action>,
+    stb: Handle,
+    stb_on: bool,
+    stb_buttons: Vec<ui::SideButton>,
+    /// (hover, active) the side toolbar image currently shows.
+    stb_drawn: Option<(Option<ui::SideAction>, Option<ui::SideAction>)>,
+    stb_hover: Option<ui::SideAction>,
+    stb_flash: Option<(ui::SideAction, Instant)>,
 }
 
 impl Panel {
@@ -292,6 +304,19 @@ impl Panel {
     /// Toolbar transform relative to the panel: just below its bottom edge.
     fn tb_offset(&self) -> Mat34 {
         Mat34::pitch_translate(0.0, [0.0, -(self.height_m() / 2.0 + self.tb_h() / 2.0 + 0.012), 0.002])
+    }
+    /// Side toolbar width in meters (matched to the bottom toolbar's pixel scale).
+    fn stb_w(&self) -> f32 {
+        self.tb_w() * ui::STB_W as f32 / ui::TB_W as f32
+    }
+    fn stb_h(&self) -> f32 {
+        self.stb_w() * ui::STB_H as f32 / ui::STB_W as f32
+    }
+    /// Side macro toolbar transform relative to the panel: aligned with its
+    /// top-right edge (centered vertically if the panel is shorter than it).
+    fn stb_offset(&self) -> Mat34 {
+        let y = (self.height_m() / 2.0 - self.stb_h() / 2.0).max(0.0);
+        Mat34::pitch_translate(0.0, [self.width_m / 2.0 + self.stb_w() / 2.0 + 0.012, y, 0.002])
     }
 }
 
@@ -722,10 +747,13 @@ impl App {
         self.layout_dirty = true;
         let p = &self.panels[i];
         let off = p.tb_offset();
+        let soff = p.stb_offset();
         self.vr.set_width(p.tb, p.tb_w());
+        self.vr.set_width(p.stb, p.stb_w());
         if let (Some(_), Some(s)) = (p.held, p.held_smooth) {
             self.vr.set_transform_absolute(p.handle, &s);
             self.vr.set_transform_absolute(p.tb, &s.mul(&off));
+            self.vr.set_transform_absolute(p.stb, &s.mul(&soff));
             return;
         }
         match p.held.or(p.attached) {
@@ -733,10 +761,12 @@ impl App {
                 let dev = self.hands[h].dev;
                 self.vr.set_transform_device_relative(p.handle, dev, &rel);
                 self.vr.set_transform_device_relative(p.tb, dev, &rel.mul(&off));
+                self.vr.set_transform_device_relative(p.stb, dev, &rel.mul(&soff));
             }
             None => {
                 self.vr.set_transform_absolute(p.handle, &p.world);
                 self.vr.set_transform_absolute(p.tb, &p.world.mul(&off));
+                self.vr.set_transform_absolute(p.stb, &p.world.mul(&soff));
             }
         }
     }
@@ -755,6 +785,18 @@ impl App {
         let p = &mut self.panels[i];
         p.buttons = buttons;
         p.tb_drawn = Some((p.live, kb_open, pinned, locked, hover));
+    }
+
+    fn redraw_side_toolbar(&mut self, i: usize) {
+        let now = Instant::now();
+        let hover = self.panels[i].stb_hover;
+        let active = self.panels[i].stb_flash.filter(|(_, until)| now < *until).map(|(a, _)| a);
+        let (canvas, buttons) = ui::side_toolbar(&ui::SideToolbarState { hover, active });
+        let stb = self.panels[i].stb;
+        self.set_image(stb, &canvas);
+        let p = &mut self.panels[i];
+        p.stb_buttons = buttons;
+        p.stb_drawn = Some((hover, active));
     }
 
     fn spawn(&mut self, src: Source, near: Option<Mat34>) {
@@ -781,13 +823,23 @@ impl App {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let (handle, tb) = match (
+        let (handle, tb, stb) = match (
             self.vr.create_overlay(&format!("ufo.panel.{id}"), &src.label()),
             self.vr.create_overlay(&format!("ufo.toolbar.{id}"), "UFO toolbar"),
+            self.vr.create_overlay(&format!("ufo.sidetoolbar.{id}"), "UFO macro toolbar"),
         ) {
-            (Ok(h), Ok(t)) => (h, t),
-            (a, b) => {
-                log!("overlay create failed: {:?} {:?}", a.err(), b.err());
+            (Ok(h), Ok(t), Ok(s)) => (h, t, s),
+            (a, b, c) => {
+                if let Ok(h) = a {
+                    self.vr.destroy_overlay(h);
+                }
+                if let Ok(t) = b {
+                    self.vr.destroy_overlay(t);
+                }
+                if let Ok(s) = c {
+                    self.vr.destroy_overlay(s);
+                }
+                log!("overlay create failed");
                 return None;
             }
         };
@@ -799,6 +851,7 @@ impl App {
         self.vr.set_alpha(handle, self.cfg.panel_alpha);
         self.vr.set_flag(handle, vr::flag::IGNORE_TEXTURE_ALPHA, true);
         self.vr.set_sort_order(tb, 5);
+        self.vr.set_sort_order(stb, 5);
         log!("panel {id}: {} {}x{}", src.label(), cap.w, cap.h);
         let now = Instant::now();
         self.panels.push(Panel {
@@ -822,10 +875,17 @@ impl App {
             buttons: Vec::new(),
             tb_drawn: None,
             tb_hover: None,
+            stb,
+            stb_on: false,
+            stb_buttons: Vec::new(),
+            stb_drawn: None,
+            stb_hover: None,
+            stb_flash: None,
         });
         let i = self.panels.len() - 1;
         self.apply_panel_tf(i);
         self.redraw_toolbar(i);
+        // Side macro toolbar is drawn lazily on first show to keep idle VRAM/CPU zero.
         if !self.all_hidden {
             self.vr.show(handle);
             self.pop(handle, width_m, self.cfg.panel_alpha);
@@ -887,6 +947,7 @@ impl App {
         p.dirty = false;
         p.last_submit = ago(Duration::from_secs(1));
         p.tb_drawn = None;
+        p.stb_drawn = None;
         let (h, w, al) = (p.handle, p.width_m, self.cfg.panel_alpha);
         self.apply_panel_tf(i);
         self.pop(h, w, al);
@@ -1016,7 +1077,9 @@ impl App {
         let p = self.panels.remove(i);
         self.vr.destroy_overlay(p.handle);
         self.vr.destroy_overlay(p.tb);
+        self.vr.destroy_overlay(p.stb);
         self.images.remove(&p.tb);
+        self.images.remove(&p.stb);
         for h in &mut self.hands {
             if h.holding == Some(Held::Panel(id)) {
                 h.holding = None;
@@ -1041,7 +1104,9 @@ impl App {
             if hidden {
                 self.vr.hide(p.handle);
                 self.vr.hide(p.tb);
+                self.vr.hide(p.stb);
                 p.tb_on = false;
+                p.stb_on = false;
                 p.cap.stop();
             } else {
                 self.vr.show(p.handle);
@@ -1055,7 +1120,32 @@ impl App {
         self.panels[i].buttons.iter().find(|b| px >= b.x0 && px < b.x1).map(|b| b.action)
     }
 
-    /// Show a panel's toolbar only while it is being pointed at / held.
+    fn side_toolbar_button_at(&self, i: usize, v: f32) -> Option<ui::SideAction> {
+        let py = (v * ui::STB_H as f32) as u32;
+        self.panels[i].stb_buttons.iter().find(|b| py >= b.y0 && py < b.y1).map(|b| b.action)
+    }
+
+    /// Fire a Ctrl+<key> macro from the vertical side toolbar onto this panel.
+    fn trigger_side_action(&mut self, i: usize, h: usize, action: ui::SideAction) {
+        if let Source::Window { hwnd, .. } = self.panels[i].src {
+            input::focus_window(hwnd);
+        }
+        let vk: u16 = match action {
+            ui::SideAction::Copy => 0x43,  // C
+            ui::SideAction::Paste => 0x56, // V
+            ui::SideAction::Cut => 0x58,   // X
+            ui::SideAction::Undo => 0x5A,  // Z
+        };
+        input::key_press(vk, false, false, true, false);
+        self.haptic_tap(h, 0.018, 230.0, 0.5);
+        if self.cfg.key_sound {
+            sound::click();
+        }
+        self.panels[i].stb_flash = Some((action, Instant::now() + SIDE_FLASH));
+        self.redraw_side_toolbar(i);
+    }
+
+    /// Show a panel's toolbars only while it is being pointed at / held.
     fn update_toolbars(&mut self) {
         let now = Instant::now();
         for i in 0..self.panels.len() {
@@ -1065,6 +1155,13 @@ impl App {
                 Some(Target::Toolbar(tid, u, _)) if tid == id => self.toolbar_button_at(i, u),
                 _ => None,
             });
+            self.panels[i].stb_hover = self.hands.iter().find_map(|h| match h.target {
+                Some(Target::SideToolbar(tid, _, v)) if tid == id => self.side_toolbar_button_at(i, v),
+                _ => None,
+            });
+            if self.panels[i].stb_flash.is_some_and(|(_, until)| now >= until) {
+                self.panels[i].stb_flash = None;
+            }
             let p = &self.panels[i];
             let kb_here = self.kb.open && self.kb.for_panel == Some(p.id);
             let want = !self.all_hidden && (now < p.tb_until || p.held.is_some() || kb_here);
@@ -1081,6 +1178,23 @@ impl App {
                     self.vr.hide(tb);
                 }
                 self.panels[i].tb_on = want;
+            }
+            let p = &self.panels[i];
+            let want_side = want && self.cfg.macro_toolbar && !p.locked;
+            let active = p.stb_flash.map(|(a, _)| a);
+            if want_side && (!p.stb_on || p.stb_drawn != Some((p.stb_hover, active))) {
+                self.redraw_side_toolbar(i);
+            }
+            let p = &self.panels[i];
+            if want_side != p.stb_on {
+                let (stb, w) = (p.stb, p.stb_w());
+                if want_side {
+                    self.vr.show(stb);
+                    self.pop(stb, w, 1.0);
+                } else {
+                    self.vr.hide(stb);
+                }
+                self.panels[i].stb_on = want_side;
             }
         }
     }
@@ -1175,6 +1289,7 @@ impl App {
                         settings::Id::BlockInput => self.cfg.block_input,
                         settings::Id::WristLock => self.cfg.wrist_lock,
                         settings::Id::KeySound => self.cfg.key_sound,
+                        settings::Id::MacroToolbar => self.cfg.macro_toolbar,
                         settings::Id::LeftHanded => self.cfg.left_handed,
                         settings::Id::Admin => self.cfg.admin,
                         _ => false,
@@ -1227,6 +1342,7 @@ impl App {
                         sound::click(); // preview
                     }
                 }
+                Some(Id::MacroToolbar) => self.cfg.macro_toolbar = !self.cfg.macro_toolbar,
                 Some(Id::LeftHanded) => {
                     self.cfg.left_handed = !self.cfg.left_handed;
                     // The watch moves hands: forget the old spot, re-derive it.
@@ -1270,6 +1386,7 @@ impl App {
             // Re-render everything that has words on it.
             for p in &mut self.panels {
                 p.tb_drawn = None;
+                p.stb_drawn = None;
             }
             if self.kb.open {
                 self.redraw_keyboard();
@@ -1458,6 +1575,10 @@ impl App {
                 let p = &self.panels[i];
                 self.panel_tf(p).mul(&p.tb_offset())
             }),
+            Target::SideToolbar(id, ..) => self.panel_idx(*id).map(|i| {
+                let p = &self.panels[i];
+                self.panel_tf(p).mul(&p.stb_offset())
+            }),
             Target::Menu(..) => Some(self.menu_tf),
             Target::Keyboard(..) => Some(self.kb_tf()),
             Target::Settings(..) => Some(self.menu_tf),
@@ -1475,6 +1596,7 @@ impl App {
                     let t = match t {
                         Target::Panel(id, ..) => Target::Panel(id, u, v),
                         Target::Toolbar(id, ..) => Target::Toolbar(id, u, v),
+                        Target::SideToolbar(id, ..) => Target::SideToolbar(id, u, v),
                         Target::Menu(..) => Target::Menu(u, v),
                         Target::Keyboard(..) => Target::Keyboard(u, v),
                         Target::Settings(..) => Target::Settings(u, v),
@@ -1490,6 +1612,13 @@ impl App {
                 consider(Target::Panel(p.id, 0., 0.), ray_quad(o, d, &tf, p.width_m, p.height_m()));
                 if p.tb_on {
                     consider(Target::Toolbar(p.id, 0., 0.), ray_quad(o, d, &tf.mul(&p.tb_offset()), p.tb_w(), p.tb_h()));
+                }
+                if p.stb_on {
+                    let pill_u = ui::STB_PILL_W / ui::STB_W as f32;
+                    consider(
+                        Target::SideToolbar(p.id, 0., 0.),
+                        ray_quad(o, d, &tf.mul(&p.stb_offset()), p.stb_w(), p.stb_h()).filter(|&(_, u, _)| u <= pill_u),
+                    );
                 }
             }
         }
@@ -1571,7 +1700,7 @@ impl App {
         let inv = raw.inv_rigid();
         let dev = self.hands[h].dev;
         match t {
-            Target::Panel(id, ..) | Target::Toolbar(id, ..) => {
+            Target::Panel(id, ..) | Target::Toolbar(id, ..) | Target::SideToolbar(id, ..) => {
                 let other = 1 - h;
                 let Some(i) = self.panel_idx(id) else { return };
                 if self.panels[i].locked {
@@ -1836,6 +1965,12 @@ impl App {
                     None => {}
                 }
             }
+            Some(Target::SideToolbar(id, _, v)) if trig_down => {
+                let Some(i) = self.panel_idx(id) else { return };
+                if let Some(action) = self.side_toolbar_button_at(i, v) {
+                    self.trigger_side_action(i, h, action);
+                }
+            }
             Some(Target::Keyboard(u, v)) => {
                 if trig_down {
                     let (pu, pv) = match self.press_target(h, target) {
@@ -1966,8 +2101,10 @@ impl App {
                 s.set_pos(pos); // no position smoothing; only the turn eases in
             }
             let off = p.tb_offset();
+            let soff = p.stb_offset();
             self.vr.set_transform_absolute(p.handle, &s);
             self.vr.set_transform_absolute(p.tb, &s.mul(&off));
+            self.vr.set_transform_absolute(p.stb, &s.mul(&soff));
             self.panels[i].held_smooth = Some(s);
         }
         if self.cfg.smoothing == 0 {
@@ -2101,6 +2238,7 @@ impl App {
         for p in &self.panels {
             while self.vr.poll_overlay_event(p.handle, &mut drain) {}
             while self.vr.poll_overlay_event(p.tb, &mut drain) {}
+            while self.vr.poll_overlay_event(p.stb, &mut drain) {}
         }
         while self.vr.poll_overlay_event(self.menu, &mut drain) {}
         while self.vr.poll_overlay_event(self.kb.handle, &mut drain) {}
@@ -2469,6 +2607,7 @@ impl Drop for App {
         for p in &self.panels {
             self.vr.destroy_overlay(p.handle);
             self.vr.destroy_overlay(p.tb);
+            self.vr.destroy_overlay(p.stb);
         }
         for h in &self.hands {
             self.vr.destroy_overlay(h.cursor);

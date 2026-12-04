@@ -328,6 +328,49 @@ fn icon_plus(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     c.line(x + s * 0.5, y + s * 0.28, x + s * 0.5, y + s * 0.72, s * 0.12, col);
 }
 
+fn icon_copy(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba, bg: Rgba) {
+    // Two overlapping sheets with a small cutout between them.
+    c.round_rect(x + s * 0.08, y + s * 0.06, s * 0.56, s * 0.68, s * 0.1, col);
+    c.round_rect(x + s * 0.28, y + s * 0.22, s * 0.64, s * 0.74, s * 0.12, bg);
+    c.round_rect(x + s * 0.36, y + s * 0.28, s * 0.56, s * 0.66, s * 0.1, col);
+    c.round_rect(x + s * 0.46, y + s * 0.48, s * 0.36, s * 0.09, s * 0.04, bg);
+    c.round_rect(x + s * 0.46, y + s * 0.66, s * 0.26, s * 0.09, s * 0.04, bg);
+}
+
+fn icon_paste(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba, bg: Rgba) {
+    // Clipboard with a top clip and two text lines.
+    c.round_rect(x + s * 0.14, y + s * 0.16, s * 0.72, s * 0.80, s * 0.12, col);
+    c.round_rect(x + s * 0.24, y + s * 0.30, s * 0.52, s * 0.56, s * 0.06, bg);
+    c.round_rect(x + s * 0.30, y + s * 0.06, s * 0.40, s * 0.22, s * 0.08, col);
+    c.circle(x + s * 0.50, y + s * 0.14, s * 0.045, bg);
+    c.round_rect(x + s * 0.32, y + s * 0.44, s * 0.36, s * 0.09, s * 0.04, col);
+    c.round_rect(x + s * 0.32, y + s * 0.62, s * 0.26, s * 0.09, s * 0.04, col);
+}
+
+fn icon_cut(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
+    // Scissors: crossed blades + two finger rings.
+    let t = s * 0.11;
+    c.line(x + s * 0.24, y + s * 0.14, x + s * 0.68, y + s * 0.70, t, col);
+    c.line(x + s * 0.76, y + s * 0.14, x + s * 0.32, y + s * 0.70, t, col);
+    c.ring(x + s * 0.26, y + s * 0.78, s * 0.14, s * 0.10, col);
+    c.ring(x + s * 0.74, y + s * 0.78, s * 0.14, s * 0.10, col);
+}
+
+fn icon_undo(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
+    // U-turn arrow pointing back-left.
+    let th = s * 0.12;
+    let (cx, cy, r) = (x + s * 0.58, y + s * 0.60, s * 0.24);
+    c.line(x + s * 0.28, cy - r, cx, cy - r, th, col);
+    c.line(x + s * 0.34, cy + r, cx, cy + r, th, col);
+    c.fill_sdf(cx - 1.0, cy - r - th, cx + r + th, cy + r + th, col, |px, py| {
+        if px < cx {
+            return 9.0;
+        }
+        (((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - r).abs() - th / 2.0
+    });
+    c.triangle([(x + s * 0.08, cy - r), (x + s * 0.34, cy - r - s * 0.20), (x + s * 0.34, cy - r + s * 0.20)], col);
+}
+
 // ---------------------------------------------------------------- toolbar
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -430,6 +473,96 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
         let left = if k == 0 { 0.0 } else { x - TB_GAP / 2.0 };
         let right = if k + 1 == actions.len() { w } else { x + TB_BTN + TB_GAP / 2.0 };
         buttons.push(Button { x0: left as u32, x1: right as u32, action });
+    }
+    text::draw_all(&mut c, &labels);
+    (c, buttons)
+}
+
+// ----------------------------------------------------------- side toolbar
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SideAction {
+    Copy,
+    Paste,
+    Cut,
+    Undo,
+}
+
+pub struct SideButton {
+    pub y0: u32,
+    pub y1: u32,
+    pub action: SideAction,
+}
+
+/// Vertical macro toolbar beside a panel: the pill sits on the left edge
+/// (`0..STB_PILL_W`) and hovered tooltips extend into the transparent area to
+/// the right. Fixed size so the overlay never changes shape.
+pub const STB_PILL_W: f32 = 104.0;
+pub const STB_W: u32 = 320;
+pub const STB_H: u32 = 374;
+const STB_BTN: f32 = 80.0;
+const STB_GAP: f32 = 10.0;
+
+pub struct SideToolbarState {
+    /// Button under a pointer: drawn lighter, with its name beside it.
+    pub hover: Option<SideAction>,
+    /// Recently triggered button: brief mint flash to confirm the macro fired.
+    pub active: Option<SideAction>,
+}
+
+fn side_tooltip(a: SideAction) -> &'static str {
+    match a {
+        SideAction::Copy => tr("side_toolbar.copy"),
+        SideAction::Paste => tr("side_toolbar.paste"),
+        SideAction::Cut => tr("side_toolbar.cut"),
+        SideAction::Undo => tr("side_toolbar.undo"),
+    }
+}
+
+/// Vertical icon-only macro buttons beside a panel (copy, paste, cut, undo).
+/// Hit areas tile the full height with no gaps between buttons.
+pub fn side_toolbar(st: &SideToolbarState) -> (Canvas, Vec<SideButton>) {
+    let h = STB_H as f32;
+    let mut c = Canvas::new(STB_W, STB_H, [0, 0, 0, 0]);
+    c.round_rect(0.0, 0.0, STB_PILL_W, h, STB_PILL_W / 2.0, SKY);
+    let actions = [SideAction::Copy, SideAction::Paste, SideAction::Cut, SideAction::Undo];
+    let n = actions.len() as f32;
+    let y0 = (h - (n * STB_BTN + (n - 1.0) * STB_GAP)) / 2.0;
+    let cx = STB_PILL_W / 2.0;
+    let mut buttons = Vec::new();
+    let mut labels: Vec<Label> = Vec::new();
+    for (k, action) in actions.into_iter().enumerate() {
+        let y = y0 + k as f32 * (STB_BTN + STB_GAP);
+        let on = st.active == Some(action);
+        let hovered = st.hover == Some(action);
+        let fill = match (on, hovered) {
+            (true, true) => [170, 250, 222, 255],
+            (true, false) => MINT,
+            (false, true) => SKY_3,
+            (false, false) => SKY_2,
+        };
+        c.circle(cx, y + STB_BTN / 2.0, STB_BTN / 2.0, fill);
+        let is = STB_BTN * 0.46;
+        let (ix, iy) = (cx - is / 2.0, y + (STB_BTN - is) / 2.0);
+        match action {
+            SideAction::Copy => icon_copy(&mut c, ix, iy, is, if on { INK } else { MINT }, fill),
+            SideAction::Paste => icon_paste(&mut c, ix, iy, is, if on { INK } else { LAVENDER }, fill),
+            SideAction::Cut => icon_cut(&mut c, ix, iy, is, if on { INK } else { BULB }),
+            SideAction::Undo => icon_undo(&mut c, ix, iy, is, if on { INK } else { DIM }),
+        }
+        if hovered {
+            let name = side_tooltip(action);
+            let tx = STB_PILL_W + 8.0;
+            let max_tw = STB_W as f32 - tx - 2.0;
+            let tw = (name.chars().count() as f32 * 14.0 + 36.0).clamp(110.0, max_tw);
+            let th = TB_TIP - 8.0;
+            let ty = (y + STB_BTN / 2.0 - th / 2.0).clamp(2.0, h - th - 2.0);
+            c.round_rect(tx, ty, tw, th, th / 2.0, SKY);
+            labels.push(label(tx as i32, ty as i32, tw as i32, th as i32, name, 20, TEXT, Align::Center, true));
+        }
+        let top = if k == 0 { 0.0 } else { y - STB_GAP / 2.0 };
+        let bottom = if k + 1 == actions.len() { h } else { y + STB_BTN + STB_GAP / 2.0 };
+        buttons.push(SideButton { y0: top as u32, y1: bottom as u32, action });
     }
     text::draw_all(&mut c, &labels);
     (c, buttons)
@@ -993,6 +1126,19 @@ mod tests {
     }
 
     #[test]
+    fn side_toolbar_buttons_hit_regions_dont_overlap() {
+        let (c, b) = side_toolbar(&SideToolbarState { hover: Some(SideAction::Copy), active: None });
+        assert_eq!(b.len(), 4);
+        // Hit areas tile the whole height: no gaps to miss, no overlaps.
+        assert_eq!(b[0].y0, 0);
+        assert_eq!(b.last().unwrap().y1, STB_H);
+        for w in b.windows(2) {
+            assert!(w[0].y1 <= w[1].y0 + 1 && w[1].y0 <= w[0].y1, "{}..{} vs {}..", w[0].y0, w[0].y1, w[1].y0);
+        }
+        assert!(c.px.chunks(4).filter(|p| p[3] > 0).count() > 1000);
+    }
+
+    #[test]
     fn keyboard_keys_hit() {
         let keys = keyboard_keys(crate::kbd::for_lcid(0x12));
         let q = key_at(&keys, (KB_PAD + KB_UNIT * 3 / 2 + 5) as f32, (KB_PAD + KB_UNIT + 5) as f32).unwrap();
@@ -1105,6 +1251,10 @@ mod tests {
         write_png(
             &dir.join("toolbar_hover.png"),
             &toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, hover: Some(Action::Switch) }).0,
+        );
+        write_png(
+            &dir.join("side_toolbar.png"),
+            &side_toolbar(&SideToolbarState { hover: Some(SideAction::Paste), active: Some(SideAction::Copy) }).0,
         );
         let mods = KbMods { shift: false, ctrl: false, alt: false };
         for (name, lcid, native) in [("ko_han", 0x12u16, true), ("ko_eng", 0x12, false), ("ja_on", 0x11, true), ("en", 0x09, false)] {
