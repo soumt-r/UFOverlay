@@ -37,6 +37,7 @@ push_speed = "Push / pull speed"    # stick while holding a panel
 smoothing = "Jitter smoothing"
 block_input = "Block game input while pointing"
 key_sound = "Keyboard sound"                 # soft click on VR keyboard keys
+macro_toolbar = "Side macro toolbar"         # vertical copy/paste toolbar beside panels
 left_handed = "Left-handed"
 watch_size = "Watch size"
 clock_24h = "24-hour clock"
@@ -65,7 +66,6 @@ close = "Close"
 copy = "Copy (Ctrl+C)"
 paste = "Paste (Ctrl+V)"
 cut = "Cut (Ctrl+X)"
-select_all = "Select all (Ctrl+A)"
 undo = "Undo (Ctrl+Z)"
 
 [keyboard]

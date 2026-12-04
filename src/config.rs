@@ -30,6 +30,8 @@ pub struct Config {
     pub block_input: bool,
     /// Soft click when a VR keyboard key is pressed.
     pub key_sound: bool,
+    /// Vertical copy/paste macro toolbar beside each panel.
+    pub macro_toolbar: bool,
     /// Pointer jitter filter: 0 off, 1 light, 2 strong.
     pub smoothing: u32,
     /// Watch on the right hand, pointer on the left.
@@ -59,6 +61,7 @@ impl Default for Config {
             block_input: true,
             smoothing: 1,
             key_sound: true,
+            macro_toolbar: true,
             left_handed: false,
             admin: false,
             language: "auto".into(),
@@ -95,6 +98,7 @@ impl Config {
                 "block_input" => c.block_input = b(),
                 "smoothing" => c.smoothing = v.parse().unwrap_or(c.smoothing),
                 "key_sound" => c.key_sound = b(),
+                "macro_toolbar" => c.macro_toolbar = b(),
                 "left_handed" => c.left_handed = b(),
                 "admin" => c.admin = b(),
                 "language" => c.language = if v.is_empty() { "auto".into() } else { v.to_string() },
@@ -145,6 +149,7 @@ boot_anim = {}           # UFO flies in and beams the watch on at startup
 block_input = {}         # hide trigger/grip/stick from the game while pointing at UFOverlay
 smoothing = {}           # pointer / grab jitter filter: 0 off, 1 light, 2 strong
 key_sound = {}           # soft click on VR keyboard key presses
+macro_toolbar = {}       # vertical copy/paste macro toolbar beside each panel
 left_handed = {}         # watch on the right hand, pointer on the left
 admin = {}               # relaunch elevated so admin windows accept clicks
 language = {}            # auto, or a pack code from i18n/lang (ko, ja, en, …)
@@ -165,6 +170,7 @@ language = {}            # auto, or a pack code from i18n/lang (ko, ja, en, …)
             self.block_input,
             self.smoothing,
             self.key_sound,
+            self.macro_toolbar,
             self.left_handed,
             self.admin,
             self.language,
@@ -184,11 +190,11 @@ mod tests {
     #[test]
     fn save_then_load_roundtrips() {
         let path = std::env::temp_dir().join("ufo_cfg_test.ini");
-        let mut c = Config { fps_min: 20, fps_max: 90, boot_anim: false, wrist_width_m: 0.1, ..Config::default() };
+        let mut c = Config { fps_min: 20, fps_max: 90, boot_anim: false, macro_toolbar: false, wrist_width_m: 0.1, ..Config::default() };
         c.wrist_pose = Some([1., 0., 0., 0.1, 0., 1., 0., 0.2, 0., 0., 1., 0.3]);
         c.save(&path);
         let d = Config::load(&path);
-        assert_eq!((d.fps_min, d.fps_max, d.boot_anim), (20, 90, false));
+        assert_eq!((d.fps_min, d.fps_max, d.boot_anim, d.macro_toolbar), (20, 90, false, false));
         assert!((d.wrist_width_m - 0.1).abs() < 1e-6);
         assert_eq!(d.wrist_pose, c.wrist_pose);
         let _ = std::fs::remove_file(path);

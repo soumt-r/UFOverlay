@@ -24,6 +24,7 @@ pub enum Id {
     Language,
     WristLock,
     KeySound,
+    MacroToolbar,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,7 @@ pub fn items() -> Vec<Item> {
         it(Smoothing, "settings.controls", "settings.smoothing", Num { min: 0.0, max: 2.0, step: 1.0 }),
         it(BlockInput, "settings.controls", "settings.block_input", Toggle),
         it(KeySound, "settings.controls", "settings.key_sound", Toggle),
+        it(MacroToolbar, "settings.controls", "settings.macro_toolbar", Toggle),
         it(LeftHanded, "settings.controls", "settings.left_handed", Toggle),
         it(WristSize, "settings.wrist", "settings.watch_size", Num { min: 0.05, max: 0.15, step: 0.01 }),
         it(Wrist24h, "settings.wrist", "settings.clock_24h", Toggle),

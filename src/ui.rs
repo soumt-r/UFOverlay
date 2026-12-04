@@ -356,20 +356,6 @@ fn icon_cut(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     c.ring(x + s * 0.74, y + s * 0.78, s * 0.14, s * 0.10, col);
 }
 
-fn icon_select_all(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
-    // Four corner brackets framing a selected block.
-    let (t, a, b, len) = (s * 0.11, s * 0.10, s * 0.90, s * 0.22);
-    c.line(x + a, y + a, x + a + len, y + a, t, col);
-    c.line(x + a, y + a, x + a, y + a + len, t, col);
-    c.line(x + b - len, y + a, x + b, y + a, t, col);
-    c.line(x + b, y + a, x + b, y + a + len, t, col);
-    c.line(x + a, y + b, x + a + len, y + b, t, col);
-    c.line(x + a, y + b - len, x + a, y + b, t, col);
-    c.line(x + b - len, y + b, x + b, y + b, t, col);
-    c.line(x + b, y + b - len, x + b, y + b, t, col);
-    c.round_rect(x + s * 0.30, y + s * 0.30, s * 0.40, s * 0.40, s * 0.08, col);
-}
-
 fn icon_undo(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     // U-turn arrow pointing back-left.
     let th = s * 0.12;
@@ -499,7 +485,6 @@ pub enum SideAction {
     Copy,
     Paste,
     Cut,
-    SelectAll,
     Undo,
 }
 
@@ -513,8 +498,8 @@ pub struct SideButton {
 /// (`0..STB_PILL_W`) and hovered tooltips extend into the transparent area to
 /// the right. Fixed size so the overlay never changes shape.
 pub const STB_PILL_W: f32 = 104.0;
-pub const STB_W: u32 = 360;
-pub const STB_H: u32 = 464;
+pub const STB_W: u32 = 320;
+pub const STB_H: u32 = 374;
 const STB_BTN: f32 = 80.0;
 const STB_GAP: f32 = 10.0;
 
@@ -530,18 +515,17 @@ fn side_tooltip(a: SideAction) -> &'static str {
         SideAction::Copy => tr("side_toolbar.copy"),
         SideAction::Paste => tr("side_toolbar.paste"),
         SideAction::Cut => tr("side_toolbar.cut"),
-        SideAction::SelectAll => tr("side_toolbar.select_all"),
         SideAction::Undo => tr("side_toolbar.undo"),
     }
 }
 
-/// Vertical icon-only macro buttons beside a panel (copy, paste, cut, select
-/// all, undo). Hit areas tile the full height with no gaps between buttons.
+/// Vertical icon-only macro buttons beside a panel (copy, paste, cut, undo).
+/// Hit areas tile the full height with no gaps between buttons.
 pub fn side_toolbar(st: &SideToolbarState) -> (Canvas, Vec<SideButton>) {
     let h = STB_H as f32;
     let mut c = Canvas::new(STB_W, STB_H, [0, 0, 0, 0]);
     c.round_rect(0.0, 0.0, STB_PILL_W, h, STB_PILL_W / 2.0, SKY);
-    let actions = [SideAction::Copy, SideAction::Paste, SideAction::Cut, SideAction::SelectAll, SideAction::Undo];
+    let actions = [SideAction::Copy, SideAction::Paste, SideAction::Cut, SideAction::Undo];
     let n = actions.len() as f32;
     let y0 = (h - (n * STB_BTN + (n - 1.0) * STB_GAP)) / 2.0;
     let cx = STB_PILL_W / 2.0;
@@ -564,7 +548,6 @@ pub fn side_toolbar(st: &SideToolbarState) -> (Canvas, Vec<SideButton>) {
             SideAction::Copy => icon_copy(&mut c, ix, iy, is, if on { INK } else { MINT }, fill),
             SideAction::Paste => icon_paste(&mut c, ix, iy, is, if on { INK } else { LAVENDER }, fill),
             SideAction::Cut => icon_cut(&mut c, ix, iy, is, if on { INK } else { BULB }),
-            SideAction::SelectAll => icon_select_all(&mut c, ix, iy, is, if on { INK } else { TEXT }),
             SideAction::Undo => icon_undo(&mut c, ix, iy, is, if on { INK } else { DIM }),
         }
         if hovered {
@@ -1145,7 +1128,7 @@ mod tests {
     #[test]
     fn side_toolbar_buttons_hit_regions_dont_overlap() {
         let (c, b) = side_toolbar(&SideToolbarState { hover: Some(SideAction::Copy), active: None });
-        assert_eq!(b.len(), 5);
+        assert_eq!(b.len(), 4);
         // Hit areas tile the whole height: no gaps to miss, no overlaps.
         assert_eq!(b[0].y0, 0);
         assert_eq!(b.last().unwrap().y1, STB_H);

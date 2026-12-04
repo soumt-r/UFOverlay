@@ -312,9 +312,11 @@ impl Panel {
     fn stb_h(&self) -> f32 {
         self.stb_w() * ui::STB_H as f32 / ui::STB_W as f32
     }
-    /// Side macro toolbar transform relative to the panel: just right of its right edge.
+    /// Side macro toolbar transform relative to the panel: aligned with its
+    /// top-right edge (centered vertically if the panel is shorter than it).
     fn stb_offset(&self) -> Mat34 {
-        Mat34::pitch_translate(0.0, [self.width_m / 2.0 + self.stb_w() / 2.0 + 0.012, 0.0, 0.002])
+        let y = (self.height_m() / 2.0 - self.stb_h() / 2.0).max(0.0);
+        Mat34::pitch_translate(0.0, [self.width_m / 2.0 + self.stb_w() / 2.0 + 0.012, y, 0.002])
     }
 }
 
@@ -883,7 +885,7 @@ impl App {
         let i = self.panels.len() - 1;
         self.apply_panel_tf(i);
         self.redraw_toolbar(i);
-        self.redraw_side_toolbar(i);
+        // Side macro toolbar is drawn lazily on first show to keep idle VRAM/CPU zero.
         if !self.all_hidden {
             self.vr.show(handle);
             self.pop(handle, width_m, self.cfg.panel_alpha);
@@ -1129,11 +1131,10 @@ impl App {
             input::focus_window(hwnd);
         }
         let vk: u16 = match action {
-            ui::SideAction::Copy => 0x43,      // C
-            ui::SideAction::Paste => 0x56,     // V
-            ui::SideAction::Cut => 0x58,       // X
-            ui::SideAction::SelectAll => 0x41, // A
-            ui::SideAction::Undo => 0x5A,      // Z
+            ui::SideAction::Copy => 0x43,  // C
+            ui::SideAction::Paste => 0x56, // V
+            ui::SideAction::Cut => 0x58,   // X
+            ui::SideAction::Undo => 0x5A,  // Z
         };
         input::key_press(vk, false, false, true, false);
         self.haptic_tap(h, 0.018, 230.0, 0.5);
@@ -1179,7 +1180,7 @@ impl App {
                 self.panels[i].tb_on = want;
             }
             let p = &self.panels[i];
-            let want_side = want && !p.locked;
+            let want_side = want && self.cfg.macro_toolbar && !p.locked;
             let active = p.stb_flash.map(|(a, _)| a);
             if want_side && (!p.stb_on || p.stb_drawn != Some((p.stb_hover, active))) {
                 self.redraw_side_toolbar(i);
@@ -1288,6 +1289,7 @@ impl App {
                         settings::Id::BlockInput => self.cfg.block_input,
                         settings::Id::WristLock => self.cfg.wrist_lock,
                         settings::Id::KeySound => self.cfg.key_sound,
+                        settings::Id::MacroToolbar => self.cfg.macro_toolbar,
                         settings::Id::LeftHanded => self.cfg.left_handed,
                         settings::Id::Admin => self.cfg.admin,
                         _ => false,
@@ -1340,6 +1342,7 @@ impl App {
                         sound::click(); // preview
                     }
                 }
+                Some(Id::MacroToolbar) => self.cfg.macro_toolbar = !self.cfg.macro_toolbar,
                 Some(Id::LeftHanded) => {
                     self.cfg.left_handed = !self.cfg.left_handed;
                     // The watch moves hands: forget the old spot, re-derive it.
