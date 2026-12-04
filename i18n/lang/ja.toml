@@ -58,5 +58,12 @@ lock = "ロック（表示のみ）"
 unlock = "ロック解除"
 close = "閉じる"
 
+[side_toolbar]
+copy = "コピー (Ctrl+C)"
+paste = "貼り付け (Ctrl+V)"
+cut = "切り取り (Ctrl+X)"
+select_all = "すべて選択 (Ctrl+A)"
+undo = "元に戻す (Ctrl+Z)"
+
 [keyboard]
 close = "閉じる"

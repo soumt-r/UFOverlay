@@ -61,5 +61,12 @@ lock = "Lock (view only)"
 unlock = "Unlock"
 close = "Close"
 
+[side_toolbar]                      # tooltips on the vertical macro toolbar
+copy = "Copy (Ctrl+C)"
+paste = "Paste (Ctrl+V)"
+cut = "Cut (Ctrl+X)"
+select_all = "Select all (Ctrl+A)"
+undo = "Undo (Ctrl+Z)"
+
 [keyboard]
 close = "Close"
