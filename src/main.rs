@@ -81,7 +81,7 @@ const KEY_FLASH: Duration = Duration::from_millis(90);
 /// Side macro toolbar button "triggered" flash.
 const SIDE_FLASH: Duration = Duration::from_millis(180);
 
-const MENU_W_M: f32 = 0.40;
+const MENU_W_M: f32 = 0.46;
 /// Wrist animation frame interval (only while you look at it).
 const WRIST_FRAME: Duration = Duration::from_millis(83);
 const POP: Duration = Duration::from_millis(220);
@@ -91,7 +91,7 @@ const BOOT_BEAM_AT: f32 = 1.25;
 const BOOT_END: f32 = 1.75;
 const BOOT_FRAME: Duration = Duration::from_millis(16);
 const KB_W_M: f32 = 0.56;
-const SET_W_M: f32 = 0.40;
+const SET_W_M: f32 = 0.46;
 
 /// `now - d`, or `now` if the clock doesn't go back that far. On Windows an
 /// `Instant` counts from boot, so "an hour ago" doesn't exist on a PC that
@@ -181,6 +181,14 @@ fn view_basis_of(head: &Mat34) -> (V3, V3, V3) {
         (head.pos(), flat.norm(), V3::UP)
     } else {
         (head.pos(), f, head.col(1))
+    }
+}
+
+/// Orient a grabbed panel to face the viewer's head once on grab, keeping its position.
+fn grab_panel_tf(panel: &Mat34, view: Option<(V3, V3, V3)>) -> Mat34 {
+    match view {
+        Some((eye, _, up)) => Mat34::facing_up(panel.pos(), eye, up),
+        None => *panel,
     }
 }
 
@@ -422,6 +430,7 @@ struct App {
     settings_open: bool,
     settings_layout: ui::SettingsLayout,
     settings_hover: Option<ui::SetHit>,
+    settings_tab: usize,
     /// SteamVR's own auto-launch flag for our app key (read when the panel opens).
     autostart: bool,
 
@@ -580,8 +589,9 @@ impl App {
             },
             settings: settings_handle,
             settings_open: false,
-            settings_layout: ui::SettingsLayout::new(&[]),
+            settings_layout: ui::SettingsLayout::new(&[], 0),
             settings_hover: None,
+            settings_tab: 0,
             autostart: false,
             wrist,
             wrist_rel,
@@ -899,7 +909,8 @@ impl App {
         let p = self.panel_tf(&self.panels[i]).pos();
         let to_eye = eye - p;
         let d = to_eye.len();
-        let pos = p + to_eye.norm() * (d * 0.4).min(0.6);
+        let step = (d - 0.75).clamp(0.05, (d * 0.25).min(0.35));
+        let pos = p + to_eye.norm() * step;
         self.open_menu_at(Some(Mat34::facing_up(pos, eye, up)));
         self.menu_for = Some(id);
         self.redraw_menu(); // subtitle: "Show what here?"
@@ -1208,7 +1219,7 @@ impl App {
 
     /// Open the menu in front of the user, or exactly at `at` (coming back from settings).
     fn open_menu_at(&mut self, at: Option<Mat34>) {
-        let Some(view) = self.place_in_view(0.6, 0.12) else { return };
+        let Some(view) = self.place_in_view(0.95, 0.08) else { return };
         let mut rows = sources::monitors();
         rows.extend(sources::windows().into_iter().take(14));
         self.menu_rows = rows;
@@ -1303,7 +1314,7 @@ impl App {
 
     fn redraw_settings(&mut self) {
         let rows = self.settings_rows();
-        let (c, lay) = ui::settings(&rows, self.settings_hover);
+        let (c, lay) = ui::settings(&rows, self.settings_tab, self.settings_hover);
         self.settings_layout = lay;
         self.set_image(self.settings, &c);
     }
@@ -1322,6 +1333,13 @@ impl App {
                 let tf = self.menu_tf;
                 self.close_settings();
                 self.open_menu_at(Some(tf));
+                return;
+            }
+            ui::SetHit::Tab(t) => {
+                if self.settings_tab != t {
+                    self.settings_tab = t;
+                    self.redraw_settings();
+                }
                 return;
             }
             ui::SetHit::Minus(i) | ui::SetHit::Plus(i) => {
@@ -1714,9 +1732,10 @@ impl App {
                     }
                 } else {
                     let tf = self.panel_tf(&self.panels[i]);
-                    let rel = inv.mul(&tf);
+                    let faced = grab_panel_tf(&tf, self.view_basis());
+                    let rel = inv.mul(&faced);
                     self.panels[i].held = Some((h, rel));
-                    self.panels[i].held_smooth = Some(tf);
+                    self.panels[i].held_smooth = (self.cfg.smoothing > 0).then_some(tf);
                     self.hands[h].holding = Some(Held::Panel(id));
                     self.apply_panel_tf(i);
                 }
@@ -2087,28 +2106,21 @@ impl App {
 
     /// Held panels / keyboard follow the hand through the jitter filter.
     fn smooth_held(&mut self, dt: f32) {
-        let up = self.view_basis().map_or(V3::UP, |b| b.2);
+        if self.cfg.smoothing == 0 {
+            return;
+        }
         for i in 0..self.panels.len() {
             let p = &self.panels[i];
             let (Some((h, rel)), Some(prev)) = (p.held, p.held_smooth) else { continue };
             let Some(raw) = self.hands[h].raw else { continue };
-            // Carried at the grab offset, but turned to face the controller so
-            // it never ends up edge-on while you move it around.
-            let pos = raw.mul(&rel).pos();
-            let target = Mat34::facing_up(pos, raw.pos(), up);
-            let mut s = smooth_pose(&prev, &target, dt, self.cfg.smoothing.max(1));
-            if self.cfg.smoothing == 0 {
-                s.set_pos(pos); // no position smoothing; only the turn eases in
-            }
+            // Follow controller position and orientation freely (full tilt/rotation).
+            let s = smooth_pose(&prev, &raw.mul(&rel), dt, self.cfg.smoothing);
             let off = p.tb_offset();
             let soff = p.stb_offset();
             self.vr.set_transform_absolute(p.handle, &s);
             self.vr.set_transform_absolute(p.tb, &s.mul(&off));
             self.vr.set_transform_absolute(p.stb, &s.mul(&soff));
             self.panels[i].held_smooth = Some(s);
-        }
-        if self.cfg.smoothing == 0 {
-            return;
         }
         if let (Some((h, rel)), Some(prev)) = (self.kb.held, self.kb.held_smooth) {
             if let Some(raw) = self.hands[h].raw {
@@ -2337,10 +2349,10 @@ impl App {
         Some(self.wrist_next_frame)
     }
 
-    /// Start a pop-in: width overshoots a little and settles, alpha fades in.
+    /// Start a pop-in: width settles gently and alpha fades in.
     fn pop(&mut self, handle: Handle, width: f32, alpha: f32) {
         self.tweens.retain(|t| t.handle != handle);
-        self.vr.set_width(handle, width * 0.2);
+        self.vr.set_width(handle, width * 0.72);
         self.vr.set_alpha(handle, 0.0);
         self.tweens.push(Tween { handle, width, alpha, start: Instant::now() });
     }
@@ -2460,7 +2472,7 @@ impl App {
         let now = Instant::now();
         for t in &self.tweens {
             let k = ((now - t.start).as_secs_f32() / POP.as_secs_f32()).min(1.0);
-            self.vr.set_width(t.handle, t.width * (0.2 + 0.8 * ease_out_back(k)));
+            self.vr.set_width(t.handle, t.width * (0.72 + 0.28 * ease_out_back(k)));
             self.vr.set_alpha(t.handle, t.alpha * (k * 2.0).min(1.0));
         }
         self.tweens.retain(|t| now - t.start < POP);
@@ -2878,5 +2890,22 @@ mod tests {
         assert!(l.pos().0 < 0.0 && r.pos().0 > 0.0);
         // Both face out of the back of their hand: −X for left, +X for right.
         assert!(l.col(2).0 < -0.9 && r.col(2).0 > 0.9);
+    }
+
+    #[test]
+    fn grab_faces_head_once_then_tilts_freely() {
+        let eye = V3(0., 1.6, 0.);
+        // Panel sits off to the right facing straight +Z (not looking at the user).
+        let panel = Mat34::pitch_translate(0.0, [1.0, 1.4, -1.0]);
+        let faced = grab_panel_tf(&panel, Some((eye, V3(0., 0., -1.), V3::UP)));
+        assert!((faced.pos() - panel.pos()).len() < 1e-5, "position stays put");
+        assert!(faced.col(2).dot((eye - panel.pos()).norm()) > 0.99, "front faces head");
+        // Anchoring to a hand and pitching the wrist 40° tilts the panel's up axis by ~40°.
+        let hand0 = Mat34::pitch_translate(0.0, [0.2, 1.2, -0.3]);
+        let rel = hand0.inv_rigid().mul(&faced);
+        let hand1 = Mat34::pitch_translate(-40.0, [0.2, 1.2, -0.3]);
+        let tilted = hand1.mul(&rel);
+        let angle = faced.col(1).dot(tilted.col(1)).clamp(-1., 1.).acos().to_degrees();
+        assert!((angle - 40.0).abs() < 1.5, "expected ~40° tilt, got {angle}°");
     }
 }

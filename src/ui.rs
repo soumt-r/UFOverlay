@@ -734,6 +734,7 @@ pub struct RowView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SetHit {
     Back,
+    Tab(usize),
     Minus(usize),
     Plus(usize),
     Toggle(usize),
@@ -743,35 +744,64 @@ pub enum SetHit {
 }
 
 pub const SET_W: u32 = 600;
-const SET_HEAD: f32 = 108.0;
+const SET_TABS_Y: f32 = 104.0;
+const SET_TABS_H: f32 = 44.0;
+const SET_ROWS_Y: f32 = 164.0;
 const SET_ROW: f32 = 62.0;
-const SET_SECTION: f32 = 42.0;
 const BACK: (f32, f32, f32) = (24.0, 28.0, 56.0);
+
+fn settings_sections(rows: &[RowView]) -> Vec<&'static str> {
+    let mut sections = Vec::new();
+    for r in rows {
+        if !sections.contains(&r.section) {
+            sections.push(r.section);
+        }
+    }
+    sections
+}
 
 pub struct SettingsLayout {
     pub h: u32,
-    rows: Vec<(f32, f32, u8)>, // y0, y1, kind: 0 num, 1 toggle, 2 action
+    tabs: Vec<(f32, f32)>,            // x0, x1 in the tab strip
+    rows: Vec<(usize, f32, f32, u8)>, // original row index, y0, y1, kind: 0 num, 1 toggle, 2 action
 }
 
 impl SettingsLayout {
-    pub fn new(rows: &[RowView]) -> Self {
+    pub fn new(rows: &[RowView], tab: usize) -> Self {
+        let sections = settings_sections(rows);
+        let active_idx = tab.min(sections.len().saturating_sub(1));
+        let active_sec = sections.get(active_idx).copied();
+        let max_rows = sections.iter().map(|s| rows.iter().filter(|r| r.section == *s).count()).max().unwrap_or(0);
+
+        let w = SET_W as f32;
+        let mut tabs = Vec::with_capacity(sections.len());
+        if !sections.is_empty() {
+            let n = sections.len() as f32;
+            let gap = 8.0;
+            let pad = 24.0;
+            let bw = (w - pad * 2.0 - gap * (n - 1.0)) / n;
+            for i in 0..sections.len() {
+                let x = pad + i as f32 * (bw + gap);
+                tabs.push((x, x + bw));
+            }
+        }
+
         let mut out = Vec::new();
-        let mut y = SET_HEAD;
-        let mut last = "";
-        for r in rows {
-            if r.section != last {
-                y += SET_SECTION;
-                last = r.section;
+        let mut y = SET_ROWS_Y;
+        for (idx, r) in rows.iter().enumerate() {
+            if Some(r.section) != active_sec {
+                continue;
             }
             let kind = match r.ctrl {
                 Ctrl::Num(..) => 0,
                 Ctrl::Toggle(_) => 1,
                 Ctrl::Action(_) => 2,
             };
-            out.push((y, y + SET_ROW, kind));
+            out.push((idx, y, y + SET_ROW, kind));
             y += SET_ROW;
         }
-        Self { h: (y + 28.0) as u32, rows: out }
+        let h = (SET_ROWS_Y + max_rows as f32 * SET_ROW + 24.0) as u32;
+        Self { h, tabs, rows: out }
     }
 
     pub fn hit(&self, x: u32, y: u32) -> Option<SetHit> {
@@ -780,7 +810,14 @@ impl SettingsLayout {
         if x >= BACK.0 && x < BACK.0 + BACK.2 && y >= BACK.1 && y < BACK.1 + BACK.2 {
             return Some(SetHit::Back);
         }
-        for (i, &(y0, y1, kind)) in self.rows.iter().enumerate() {
+        if (SET_TABS_Y..SET_TABS_Y + SET_TABS_H).contains(&y) {
+            for (i, &(x0, x1)) in self.tabs.iter().enumerate() {
+                if x >= x0 && x < x1 {
+                    return Some(SetHit::Tab(i));
+                }
+            }
+        }
+        for &(i, y0, y1, kind) in &self.rows {
             if y < y0 || y >= y1 {
                 continue;
             }
@@ -796,8 +833,10 @@ impl SettingsLayout {
     }
 }
 
-pub fn settings(rows: &[RowView], hover: Option<SetHit>) -> (Canvas, SettingsLayout) {
-    let lay = SettingsLayout::new(rows);
+pub fn settings(rows: &[RowView], tab: usize, hover: Option<SetHit>) -> (Canvas, SettingsLayout) {
+    let sections = settings_sections(rows);
+    let active_tab = tab.min(sections.len().saturating_sub(1));
+    let lay = SettingsLayout::new(rows, active_tab);
     let w = SET_W as f32;
     let mut c = Canvas::new(SET_W, lay.h, [0, 0, 0, 0]);
     let mut labels = Vec::new();
@@ -808,13 +847,29 @@ pub fn settings(rows: &[RowView], hover: Option<SetHit>) -> (Canvas, SettingsLay
     labels.push(label(100, 30, 300, 52, tr("settings.title"), 30, TEXT, Align::Left, true));
     mascot(&mut c, w - 78.0, 54.0, 96.0, 2.0, false);
 
-    let mut last = "";
-    for (i, r) in rows.iter().enumerate() {
-        let (y0, _, _) = lay.rows[i];
-        if r.section != last {
-            last = r.section;
-            labels.push(label(32, (y0 - SET_SECTION + 8.0) as i32, 300, 30, r.section, 18, DIM, Align::Left, true));
-        }
+    for (ti, (&name, &(x0, x1))) in sections.iter().zip(&lay.tabs).enumerate() {
+        let on = ti == active_tab;
+        let hovered = hover == Some(SetHit::Tab(ti));
+        let fill = if on {
+            MINT
+        } else if hovered {
+            SKY_3
+        } else {
+            SKY_2
+        };
+        let fg = if on {
+            INK
+        } else if hovered {
+            TEXT
+        } else {
+            DIM
+        };
+        c.round_rect(x0, SET_TABS_Y, x1 - x0, SET_TABS_H, SET_TABS_H / 2.0, fill);
+        labels.push(label(x0 as i32, SET_TABS_Y as i32, (x1 - x0) as i32, SET_TABS_H as i32, name, 19, fg, Align::Center, true));
+    }
+
+    for &(i, y0, _, _) in &lay.rows {
+        let r = &rows[i];
         let row_hover =
             matches!(hover, Some(SetHit::Minus(k) | SetHit::Plus(k) | SetHit::Toggle(k) | SetHit::Action(k) | SetHit::Row(k)) if k == i);
         if row_hover {
@@ -1104,13 +1159,18 @@ mod tests {
             RowView { section: "a", label: "n", ctrl: Ctrl::Num("1".into(), true, true) },
             RowView { section: "b", label: "t", ctrl: Ctrl::Toggle(true) },
         ];
-        let lay = SettingsLayout::new(&rows);
-        let y0 = lay.rows[0].0 as u32 + 30;
-        assert_eq!(lay.hit(SET_W - 220, y0), Some(SetHit::Minus(0)));
-        assert_eq!(lay.hit(SET_W - 60, y0), Some(SetHit::Plus(0)));
-        assert_eq!(lay.hit(100, y0), Some(SetHit::Row(0)));
-        assert_eq!(lay.hit(SET_W - 60, lay.rows[1].0 as u32 + 30), Some(SetHit::Toggle(1)));
-        assert_eq!(lay.hit(40, 50), Some(SetHit::Back));
+        let lay0 = SettingsLayout::new(&rows, 0);
+        let y0 = lay0.rows[0].1 as u32 + 30;
+        assert_eq!(lay0.hit(SET_W - 220, y0), Some(SetHit::Minus(0)));
+        assert_eq!(lay0.hit(SET_W - 60, y0), Some(SetHit::Plus(0)));
+        assert_eq!(lay0.hit(100, y0), Some(SetHit::Row(0)));
+        assert_eq!(lay0.hit(40, 50), Some(SetHit::Back));
+        // Tab bar hits select each section tab; tab 1 shows original row index 1.
+        assert_eq!(lay0.hit(60, SET_TABS_Y as u32 + 20), Some(SetHit::Tab(0)));
+        assert_eq!(lay0.hit(SET_W - 60, SET_TABS_Y as u32 + 20), Some(SetHit::Tab(1)));
+        let lay1 = SettingsLayout::new(&rows, 1);
+        assert_eq!(lay0.h, lay1.h);
+        assert_eq!(lay1.hit(SET_W - 60, lay1.rows[0].1 as u32 + 30), Some(SetHit::Toggle(1)));
     }
 
     #[test]
@@ -1193,7 +1253,7 @@ mod tests {
                 RowView { section: tr(it.section), label: tr(it.label), ctrl }
             })
             .collect();
-        save("settings.png", &settings(&rows, Some(SetHit::Plus(2))).0);
+        save("settings.png", &settings(&rows, 0, Some(SetHit::Plus(2))).0);
         let mods = KbMods { shift: false, ctrl: false, alt: false };
         for (name, lcid, native) in [("keyboard_ko.png", 0x12u16, true), ("keyboard_ja.png", 0x11, true)] {
             let layout = crate::kbd::for_lcid(lcid);
@@ -1287,7 +1347,7 @@ mod tests {
             RowView { section: "손목", label: "시작 애니메이션", ctrl: Ctrl::Toggle(false) },
             RowView { section: "손목", label: "시계 위치", ctrl: Ctrl::Action("처음대로") },
         ];
-        write_png(&dir.join("settings.png"), &settings(&rows, Some(SetHit::Plus(0))).0);
+        write_png(&dir.join("settings.png"), &settings(&rows, 0, Some(SetHit::Plus(0))).0);
         write_png(&dir.join("menu_gear.png"), &menu(&items, Some(MenuHit::Settings), false, tr("menu.prompt")).0);
     }
 }
