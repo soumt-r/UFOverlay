@@ -118,7 +118,7 @@ mod tests {
         let back = decode(&encode(&panels));
         assert_eq!(back.len(), 2);
         assert_eq!(back[0], panels[0]);
-        assert_eq!(back[1].live, true);
+        assert!(back[1].live);
         assert_eq!(back[1].attached.map(|a| a.0), Some(0));
         // Tabs in titles are flattened, not allowed to break the format.
         assert_eq!(

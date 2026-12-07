@@ -16,6 +16,7 @@
 // (Windows counts Instants from boot). Use `ago()` / `checked_sub` instead.
 #![warn(clippy::unchecked_duration_subtraction)]
 
+mod addon;
 mod capture;
 mod config;
 mod elevate;
@@ -60,6 +61,11 @@ macro_rules! log {
     }};
 }
 
+/// `log!` for modules declared above the macro.
+fn log_line(line: &str) {
+    log!("{line}");
+}
+
 const APP_KEY: &str = "ufo.overlay";
 const LEFT: usize = 0;
 const RIGHT: usize = 1;
@@ -99,6 +105,10 @@ const SET_W_M: f32 = 0.46;
 fn ago(d: Duration) -> Instant {
     let now = Instant::now();
     now.checked_sub(d).unwrap_or(now)
+}
+
+fn is_addon_src(src: &Source) -> bool {
+    matches!(src, Source::Window { hwnd, .. } if addon::is_addon(*hwnd))
 }
 
 fn exe_dir() -> PathBuf {
@@ -260,6 +270,8 @@ struct Panel {
     id: u64,
     handle: Handle,
     src: Source,
+    /// The source is an add-on window (no keyboard, no macro toolbar).
+    addon: bool,
     cap: Capture,
     width_m: f32,
     world: Mat34,
@@ -279,8 +291,8 @@ struct Panel {
     tb_on: bool,
     tb_until: Instant,
     buttons: Vec<ui::Button>,
-    /// (live, kb_open, attached, locked) the toolbar image currently shows.
-    tb_drawn: Option<(bool, bool, bool, bool, Option<ui::Action>)>,
+    /// What the toolbar image currently shows.
+    tb_drawn: Option<ui::ToolbarState>,
     /// Toolbar button under a pointer (tooltip + highlight).
     tb_hover: Option<ui::Action>,
     stb: Handle,
@@ -405,6 +417,11 @@ struct App {
     gpu: Gpu,
     cfg: Config,
     ini: PathBuf,
+    /// Running add-ons, and the ones found in `addons\` (refreshed when settings open).
+    addons: addon::Launcher,
+    addons_found: Vec<addon::Installed>,
+    /// Each hand's pointer on add-on windows.
+    addon_ptr: addon::Pointers,
     act: Actions,
     hands: [Hand; 2],
     poses: [Pose; MAX_POSES],
@@ -554,6 +571,9 @@ impl App {
             gpu,
             cfg,
             ini,
+            addons: addon::Launcher::new(),
+            addon_ptr: addon::Pointers::default(),
+            addons_found: Vec::new(),
             act,
             hands,
             poses: [Pose::default(); MAX_POSES],
@@ -781,20 +801,26 @@ impl App {
         }
     }
 
+    fn toolbar_state(&self, i: usize) -> ui::ToolbarState {
+        let p = &self.panels[i];
+        ui::ToolbarState {
+            live: p.live,
+            kb_open: self.kb.open && self.kb.for_panel == Some(p.id),
+            pinned: p.attached.is_some(),
+            locked: p.locked,
+            addon: p.addon,
+            hover: p.tb_hover,
+        }
+    }
+
     fn redraw_toolbar(&mut self, i: usize) {
-        let now = Instant::now();
-        let fps = self.panels[i].fps(&self.cfg, now);
-        let kb_open = self.kb.open && self.kb.for_panel == Some(self.panels[i].id);
-        let _ = fps;
-        let pinned = self.panels[i].attached.is_some();
-        let locked = self.panels[i].locked;
-        let hover = self.panels[i].tb_hover;
-        let (canvas, buttons) = ui::toolbar(&ui::ToolbarState { live: self.panels[i].live, kb_open, pinned, locked, hover });
+        let st = self.toolbar_state(i);
+        let (canvas, buttons) = ui::toolbar(&st);
         let tb = self.panels[i].tb;
         self.set_image(tb, &canvas);
         let p = &mut self.panels[i];
         p.buttons = buttons;
-        p.tb_drawn = Some((p.live, kb_open, pinned, locked, hover));
+        p.tb_drawn = Some(st);
     }
 
     fn redraw_side_toolbar(&mut self, i: usize) {
@@ -855,6 +881,9 @@ impl App {
         };
         let width_m = width.unwrap_or(match src {
             Source::Monitor { .. } => 1.2,
+            // Add-ons are control pads: a fixed 0.6 mm per pixel, so a
+            // 500 px add-on is a 30 cm panel however big the PC screen is.
+            Source::Window { hwnd, .. } if addon::is_addon(hwnd) => (cap.w as f32 * 0.0006).clamp(0.12, 1.2),
             Source::Window { .. } => (cap.w as f32 / 1500.0).clamp(0.35, 1.4),
         });
         self.vr.set_width(handle, width_m);
@@ -867,6 +896,7 @@ impl App {
         self.panels.push(Panel {
             id,
             handle,
+            addon: is_addon_src(&src),
             src,
             cap,
             width_m,
@@ -954,6 +984,7 @@ impl App {
         log!("panel {id}: now {}", src.label());
         let p = &mut self.panels[i];
         p.cap = cap; // the old capture session closes when dropped
+        p.addon = is_addon_src(&src);
         p.src = src;
         p.dirty = false;
         p.last_submit = ago(Duration::from_secs(1));
@@ -1176,7 +1207,7 @@ impl App {
             let p = &self.panels[i];
             let kb_here = self.kb.open && self.kb.for_panel == Some(p.id);
             let want = !self.all_hidden && (now < p.tb_until || p.held.is_some() || kb_here);
-            if want && (!p.tb_on || p.tb_drawn != Some((p.live, kb_here, p.attached.is_some(), p.locked, p.tb_hover))) {
+            if want && (!p.tb_on || p.tb_drawn != Some(self.toolbar_state(i))) {
                 self.redraw_toolbar(i);
             }
             let p = &self.panels[i];
@@ -1191,7 +1222,7 @@ impl App {
                 self.panels[i].tb_on = want;
             }
             let p = &self.panels[i];
-            let want_side = want && self.cfg.macro_toolbar && !p.locked;
+            let want_side = want && self.cfg.macro_toolbar && !p.locked && !p.addon;
             let active = p.stb_flash.map(|(a, _)| a);
             if want_side && (!p.stb_on || p.stb_drawn != Some((p.stb_hover, active))) {
                 self.redraw_side_toolbar(i);
@@ -1220,8 +1251,12 @@ impl App {
     /// Open the menu in front of the user, or exactly at `at` (coming back from settings).
     fn open_menu_at(&mut self, at: Option<Mat34>) {
         let Some(view) = self.place_in_view(0.95, 0.08) else { return };
+        // Monitors, then add-ons, then ordinary windows.
+        let (addons, windows): (Vec<Source>, Vec<Source>) =
+            sources::windows().into_iter().partition(|s| matches!(s, Source::Window { hwnd, .. } if addon::is_addon(*hwnd)));
         let mut rows = sources::monitors();
-        rows.extend(sources::windows().into_iter().take(14));
+        rows.extend(addons);
+        rows.extend(windows.into_iter().take(14));
         self.menu_rows = rows;
         self.menu_tf = at.unwrap_or(view);
         self.vr.set_transform_absolute(self.menu, &self.menu_tf);
@@ -1247,7 +1282,14 @@ impl App {
         let rows: Vec<ui::MenuItem> = self
             .menu_rows
             .iter()
-            .map(|s| (s.label(), matches!(s, Source::Monitor { .. }), self.panels.iter().any(|p| p.src.same(s))))
+            .map(|s| {
+                let kind = match s {
+                    Source::Monitor { .. } => ui::SourceKind::Monitor,
+                    Source::Window { hwnd, .. } if addon::is_addon(*hwnd) => ui::SourceKind::Addon,
+                    Source::Window { .. } => ui::SourceKind::Window,
+                };
+                (s.label(), kind, self.panels.iter().any(|p| p.src.same(s)))
+            })
             .collect();
         let prompt = if self.menu_for.is_some() { i18n::tr("menu.switch_prompt") } else { i18n::tr("menu.prompt") };
         let (c, lay) = ui::menu(&rows, self.menu_hover, self.all_hidden, prompt);
@@ -1263,6 +1305,7 @@ impl App {
 
     fn open_settings(&mut self) {
         self.autostart = self.vr.auto_launch(APP_KEY);
+        self.addons_found = addon::installed(&exe_dir());
         let tf = self.menu_tf;
         self.close_menu();
         self.vr.set_transform_absolute(self.settings, &tf);
@@ -1307,9 +1350,47 @@ impl App {
                     }),
                     settings::Kind::Action(name) => ui::Ctrl::Action(i18n::tr(name)),
                 };
-                ui::RowView { section: i18n::tr(it.section), label: i18n::tr(it.label), ctrl }
+                ui::RowView { section: i18n::tr(it.section), label: i18n::tr(it.label).into(), ctrl }
             })
+            .chain(self.addon_rows())
             .collect()
+    }
+
+    /// Settings → Add-ons: one on/off row per add-on found, then "open folder".
+    /// These rows come after `settings::items()`, in this order.
+    fn addon_rows(&self) -> Vec<ui::RowView> {
+        let section = i18n::tr("settings.addons");
+        let mut rows: Vec<ui::RowView> = self
+            .addons_found
+            .iter()
+            .map(|a| ui::RowView { section, label: a.name.clone(), ctrl: ui::Ctrl::Toggle(self.cfg.addons.contains(&a.name)) })
+            .collect();
+        rows.push(ui::RowView {
+            section,
+            label: i18n::tr("settings.addons_folder").into(),
+            ctrl: ui::Ctrl::Action(i18n::tr("settings.open")),
+        });
+        rows
+    }
+
+    /// Turn the k-th found add-on on or off; it starts / stops right away.
+    fn toggle_addon(&mut self, k: usize) {
+        let Some(name) = self.addons_found.get(k).map(|a| a.name.clone()) else { return };
+        if let Some(pos) = self.cfg.addons.iter().position(|n| *n == name) {
+            self.cfg.addons.remove(pos);
+        } else {
+            self.cfg.addons.push(name);
+        }
+        self.addons.sync(&exe_dir(), &self.cfg.addons);
+    }
+
+    /// Show the addons folder on the desktop (made if missing).
+    fn open_addons_folder() {
+        let dir = addon::folder(&exe_dir());
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::process::Command::new("explorer.exe").arg(&dir).spawn() {
+            log!("addons: could not open the folder: {e}");
+        }
     }
 
     fn redraw_settings(&mut self) {
@@ -1345,6 +1426,11 @@ impl App {
             ui::SetHit::Minus(i) | ui::SetHit::Plus(i) => {
                 let Some(id) = id_of(i) else { return };
                 settings::step(&mut self.cfg, id, if matches!(hit, ui::SetHit::Plus(_)) { 1 } else { -1 });
+            }
+            ui::SetHit::Toggle(i) if i >= items.len() => self.toggle_addon(i - items.len()),
+            ui::SetHit::Action(i) if i >= items.len() => {
+                Self::open_addons_folder();
+                return;
             }
             ui::SetHit::Toggle(i) => match id_of(i) {
                 Some(Id::Wrist24h) => {
@@ -1878,6 +1964,24 @@ impl App {
         }
 
         // ---- pointing
+        let on_addon = match target {
+            Some(Target::Panel(id, ..)) if !self.is_locked_content(Target::Panel(id, 0., 0.)) => {
+                self.panel_idx(id).and_then(|i| match self.panels[i].src {
+                    Source::Window { hwnd, .. } if self.panels[i].addon => Some(hwnd),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        // This hand's add-on pointer left (it hears WM_MOUSELEAVE / a leave event).
+        if on_addon.is_none() {
+            if self.addon_ptr.holding(h) {
+                // Dragged off the add-on: it keeps the button until release,
+                // and nothing else gets this hand's input meanwhile.
+                return self.finish_hand(h, trig_up, r_up);
+            }
+            self.addon_ptr.leave(h);
+        }
         match target {
             Some(Target::Panel(id, _, _)) if self.is_locked_content(Target::Panel(id, 0., 0.)) => {}
             Some(Target::Panel(id, u, v)) => {
@@ -1887,30 +1991,45 @@ impl App {
                 if let Some(r) = self.panels[i].src.screen_rect() {
                     let sx = r.left as f32 + px * (r.right - r.left) as f32 / w;
                     let sy = r.top as f32 + py * (r.bottom - r.top) as f32 / ch;
+                    if let Some(ah) = on_addon {
+                        // Add-ons get posted messages per hand: no mouse to share.
+                        if self.mouse_hand == Some(h) && self.hands[h].mouse_down.is_none() {
+                            self.mouse_hand = None;
+                        }
+                        let pressing = trig_down || r_down;
+                        let may_move = self.drag_gate(h);
+                        if self.addon_ptr.aim(h, ah, sx, sy, pressing, may_move) {
+                            if pressing && self.hands[h].mouse_down.is_none() {
+                                let at = match self.press_target(h, target) {
+                                    Some(Target::Panel(pid, pu, pv)) if pid == id => {
+                                        (r.left as f32 + pu * (r.right - r.left) as f32, r.top as f32 + pv * (r.bottom - r.top) as f32)
+                                    }
+                                    _ => (sx, sy),
+                                };
+                                let right = r_down && !trig_down;
+                                self.addon_ptr.button(h, Some(at), right, true);
+                                self.hands[h].mouse_down = Some(right);
+                                self.hands[h].press = self.hands[h].aim.map(|a| Press { fwd: a.forward(), dragging: false });
+                                self.haptic_tap(h, 0.016, 200.0, 0.35);
+                            }
+                            let n = self.stick_scroll(h, dt);
+                            self.addon_ptr.wheel(h, n);
+                        }
+                        return self.finish_hand(h, trig_up, r_up);
+                    }
                     // One hand owns the mouse. The other takes it over only by
                     // clicking, or once the owner stops pointing at a panel —
                     // otherwise two lasers on panels trade it every frame and
                     // the cursor shakes between them.
                     let other = 1 - h;
-                    let other_busy = self.hands[other].mouse_down.is_some();
+                    let other_busy = self.hands[other].mouse_down.is_some() && !self.addon_ptr.holding(other);
                     let other_owns = self.mouse_hand == Some(other) && matches!(self.hands[other].target, Some(Target::Panel(..)));
                     if self.mouse_hand != Some(h) && (trig_down || r_down || (!other_busy && !other_owns)) {
                         self.mouse_hand = Some(h);
                     }
                     if self.mouse_hand == Some(h) {
-                        // While a button is held the cursor stays put until the
-                        // aim really moves — then it's a drag.
                         let aim_fwd = self.hands[h].aim.map(|a| a.forward());
-                        let thr = self.drag_threshold_deg();
-                        let may_move = match (&mut self.hands[h].press, aim_fwd) {
-                            (Some(p), Some(f)) => {
-                                if !p.dragging && p.fwd.dot(f).clamp(-1.0, 1.0).acos().to_degrees() > thr {
-                                    p.dragging = true;
-                                }
-                                p.dragging
-                            }
-                            _ => true,
-                        };
+                        let may_move = self.drag_gate(h);
                         if may_move && ((sx - self.last_mouse.0).abs() >= 0.5 || (sy - self.last_mouse.1).abs() >= 0.5) {
                             input::move_to(sx, sy);
                             self.last_mouse = (sx, sy);
@@ -1933,14 +2052,8 @@ impl App {
                             self.hands[h].press = aim_fwd.map(|fwd| Press { fwd, dragging: false });
                             self.haptic_tap(h, 0.016, 200.0, 0.35);
                         }
-                        let stick_y = self.hands[h].stick.1;
-                        if stick_y.abs() > 0.2 {
-                            // ~10 notches/s at full deflection
-                            self.hands[h].scroll_acc += stick_y * 10.0 * 120.0 * self.cfg.scroll_speed * dt;
-                            let n = self.hands[h].scroll_acc.trunc() as i32;
-                            self.hands[h].scroll_acc -= n as f32;
-                            input::wheel(n);
-                        }
+                        let n = self.stick_scroll(h, dt);
+                        input::wheel(n);
                     }
                 }
             }
@@ -2099,15 +2212,51 @@ impl App {
             self.redraw_settings();
         }
 
-        // ---- releases land wherever the cursor is now
+        self.finish_hand(h, trig_up, r_up);
+    }
+
+    /// End of a hand's tick: releases land wherever its pointer is now.
+    fn finish_hand(&mut self, h: usize, trig_up: bool, r_up: bool) {
         if let Some(right) = self.hands[h].mouse_down {
             if (right && r_up) || (!right && trig_up) {
-                input::button(self.last_mouse.0, self.last_mouse.1, right, false);
+                if self.addon_ptr.holding(h) {
+                    self.addon_ptr.button(h, None, right, false);
+                } else {
+                    input::button(self.last_mouse.0, self.last_mouse.1, right, false);
+                }
                 self.hands[h].mouse_down = None;
                 self.hands[h].press = None;
             }
         }
         self.update_cursor(h);
+    }
+
+    /// While a button is held the pointer stays put until the aim really
+    /// moves — then it's a drag. True if the pointer may move.
+    fn drag_gate(&mut self, h: usize) -> bool {
+        let aim_fwd = self.hands[h].aim.map(|a| a.forward());
+        let thr = self.drag_threshold_deg();
+        match (&mut self.hands[h].press, aim_fwd) {
+            (Some(p), Some(f)) => {
+                if !p.dragging && p.fwd.dot(f).clamp(-1.0, 1.0).acos().to_degrees() > thr {
+                    p.dragging = true;
+                }
+                p.dragging
+            }
+            _ => true,
+        }
+    }
+
+    /// Wheel delta from the stick this frame (120 = a notch; ~10 notches/s at full tilt).
+    fn stick_scroll(&mut self, h: usize, dt: f32) -> i32 {
+        let stick_y = self.hands[h].stick.1;
+        if stick_y.abs() <= 0.2 {
+            return 0;
+        }
+        self.hands[h].scroll_acc += stick_y * 10.0 * 120.0 * self.cfg.scroll_speed * dt;
+        let n = self.hands[h].scroll_acc.trunc() as i32;
+        self.hands[h].scroll_acc -= n as f32;
+        n
     }
 
     /// Held panels / keyboard follow the hand through the jitter filter.
@@ -2222,6 +2371,7 @@ impl App {
     // ------------------------------------------------------------- wrist
 
     fn slow_tick(&mut self) {
+        self.addons.reap();
         for h in 0..2 {
             let dev = self.vr.pose_device(self.act.aim, self.hands[h].src).unwrap_or_else(|| self.vr.controller_index(h == LEFT));
             if dev != self.hands[h].dev {
@@ -2833,7 +2983,9 @@ fn main() {
             app.vr.set_transform_absolute(app.kb.handle, &tf);
         }
     }
+    app.addons.sync(&exe_dir(), &app.cfg.addons);
     app.run();
+    app.addons.stop_all();
 }
 
 #[cfg(test)]
