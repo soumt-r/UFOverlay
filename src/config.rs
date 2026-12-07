@@ -40,6 +40,8 @@ pub struct Config {
     pub admin: bool,
     /// UI language pack code (`ko`, `ja`, `en`, …) or `auto` to follow Windows.
     pub language: String,
+    /// Add-ons (file names in `addons\`) the user turned on. Off by default.
+    pub addons: Vec<String>,
 }
 
 impl Default for Config {
@@ -65,6 +67,7 @@ impl Default for Config {
             left_handed: false,
             admin: false,
             language: "auto".into(),
+            addons: Vec::new(),
         }
     }
 }
@@ -101,6 +104,7 @@ impl Config {
                 "macro_toolbar" => c.macro_toolbar = b(),
                 "left_handed" => c.left_handed = b(),
                 "admin" => c.admin = b(),
+                "addons" => c.addons = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 "language" => c.language = if v.is_empty() { "auto".into() } else { v.to_string() },
                 "wrist_pose" => {
                     let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
@@ -153,6 +157,7 @@ macro_toolbar = {}       # vertical copy/paste macro toolbar beside each panel
 left_handed = {}         # watch on the right hand, pointer on the left
 admin = {}               # relaunch elevated so admin windows accept clicks
 language = {}            # auto, or a pack code from i18n/lang (ko, ja, en, …)
+addons = {}              # add-ons in the addons folder to start with UFOverlay (comma list)
 # Grab the watch with the right grip to move it; the spot is saved as wrist_pose.
 ",
             self.fps_min,
@@ -174,6 +179,7 @@ language = {}            # auto, or a pack code from i18n/lang (ko, ja, en, …)
             self.left_handed,
             self.admin,
             self.language,
+            self.addons.join(", "),
         );
         if let Some(m) = &self.wrist_pose {
             let vals: Vec<String> = m.iter().map(|v| format!("{v:.4}")).collect();
@@ -192,8 +198,10 @@ mod tests {
         let path = std::env::temp_dir().join("ufo_cfg_test.ini");
         let mut c = Config { fps_min: 20, fps_max: 90, boot_anim: false, macro_toolbar: false, wrist_width_m: 0.1, ..Config::default() };
         c.wrist_pose = Some([1., 0., 0., 0.1, 0., 1., 0., 0.2, 0., 0., 1., 0.3]);
+        c.addons = vec!["Mic Deck".into(), "obs".into()];
         c.save(&path);
         let d = Config::load(&path);
+        assert_eq!(d.addons, c.addons);
         assert_eq!((d.fps_min, d.fps_max, d.boot_anim, d.macro_toolbar), (20, 90, false, false));
         assert!((d.wrist_width_m - 0.1).abs() < 1e-6);
         assert_eq!(d.wrist_pose, c.wrist_pose);

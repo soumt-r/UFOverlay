@@ -22,6 +22,7 @@ It tries to do a few things well and stay out of the way.</p>
 - **Mouse and keyboard.** Click, drag, right-click and scroll with the controller. There is a VR keyboard that follows your input method (한/영, あ/A).
 - **A watch on your wrist.** Clock and batteries on the back of your hand; it shows up when you look at it. Tap it to open the menu.
 - **Small conveniences.** Carry a window on your other hand, gather all panels in front of you, and get your layout back next time.
+- **Add-ons.** Small apps made for VR (a stream deck, a mixer, ...) show up as their own panels without a window on your PC screen. They're off until you switch them on. [How to write one](docs/ADDONS.md).
 - **Korean, Japanese and English.** Other languages and keyboard layouts can be added as TOML files.
 
 <p align="center">

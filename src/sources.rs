@@ -111,8 +111,9 @@ pub fn windows() -> Vec<Source> {
             if GetWindow(h, GW_OWNER).map(|o| !o.is_invalid()).unwrap_or(false) {
                 return true.into();
             }
+            // Add-ons hide from the taskbar as tool windows but are listed here.
             let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-            if ex & WS_EX_TOOLWINDOW.0 != 0 {
+            if ex & WS_EX_TOOLWINDOW.0 != 0 && !crate::addon::is_addon(h) {
                 return true.into();
             }
             let mut cloaked = 0u32;

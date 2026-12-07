@@ -62,6 +62,9 @@ pub fn wheel(notches_x120: i32) {
 
 /// Bring a window to the front so clicks land on it, not on whatever covers it.
 pub fn focus_window(hwnd: HWND) {
+    if crate::addon::is_addon(hwnd) {
+        return; // add-ons are clicked by message and must never steal focus
+    }
     unsafe {
         if GetForegroundWindow() == hwnd {
             return;

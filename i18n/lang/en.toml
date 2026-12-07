@@ -14,6 +14,7 @@ switch_prompt = "Show what here?"         # menu subtitle when switching a panel
 monitor = "Monitor"                 # "Monitor 1 · 2560×1440"
 monitors = "Monitors"               # section header
 windows = "Windows"                 # section header (app windows)
+addons = "Add-ons"                  # section header (add-on windows)
 refresh = "Refresh"
 gather = "Gather"                   # bring all panels in front of you
 hide_all = "Hide all"
@@ -51,6 +52,9 @@ off = "Off"                         # smoothing levels
 light = "Light"
 strong = "Strong"
 seconds = "{v} s"                   # {v} is replaced by the number, e.g. "1.5 s"
+addons = "Add-ons"                  # section: one on/off row per add-on in the addons folder
+addons_folder = "Add-ons folder"
+open = "Open"                       # button: open the addons folder on the desktop
 
 [toolbar]                           # tooltips on the panel toolbar
 video = "Video mode"                # keep refreshing at full speed

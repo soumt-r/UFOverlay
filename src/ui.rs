@@ -223,6 +223,14 @@ fn icon_window(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     }
 }
 
+/// Add-on: four rounded tiles, like a control pad.
+fn icon_addon(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
+    let (g, t) = (s * 0.12, s * 0.44);
+    for (dx, dy) in [(0.0, 0.0), (t + g, 0.0), (0.0, t + g), (t + g, t + g)] {
+        c.round_rect(x + dx, y + dy, t, t, s * 0.1, col);
+    }
+}
+
 fn icon_keyboard(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     c.round_rect(x, y + s * 0.18, s, s * 0.64, s * 0.12, col);
     for r in 0..2 {
@@ -397,6 +405,7 @@ const TB_TIP: f32 = 46.0;
 const TB_BTN: f32 = 80.0;
 const TB_GAP: f32 = 10.0;
 
+#[derive(Clone, Copy, PartialEq)]
 pub struct ToolbarState {
     pub live: bool,
     pub kb_open: bool,
@@ -404,6 +413,8 @@ pub struct ToolbarState {
     pub pinned: bool,
     /// Input locked: view only.
     pub locked: bool,
+    /// An add-on panel: only pin and close.
+    pub addon: bool,
     /// Button under a pointer: drawn lighter, with its name above it.
     pub hover: Option<Action>,
 }
@@ -429,21 +440,27 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
     let mut c = Canvas::new(TB_W, TB_H, [0, 0, 0, 0]);
     let pill_y = TB_TIP;
     let pill_h = TB_H as f32 - TB_TIP;
-    c.round_rect(0.0, pill_y, w, pill_h, pill_h / 2.0, SKY);
-    let actions = [
+    let actions: Vec<(Action, bool)> = [
         (Action::Live, st.live),
         (Action::Keyboard, st.kb_open),
         (Action::Pin, st.pinned),
         (Action::Switch, false),
         (Action::Lock, st.locked),
         (Action::Close, false),
-    ];
+    ]
+    .into_iter()
+    .filter(|(a, _)| !st.addon || matches!(a, Action::Pin | Action::Close))
+    .collect();
     let n = actions.len() as f32;
     let x0 = (w - (n * TB_BTN + (n - 1.0) * TB_GAP)) / 2.0;
+    // Full width as always; an add-on's shorter row gets a pill that hugs it.
+    let pad = (pill_h - TB_BTN) / 2.0;
+    let (px0, px1) = if st.addon { (x0 - pad, w - x0 + pad) } else { (0.0, w) };
+    c.round_rect(px0, pill_y, px1 - px0, pill_h, pill_h / 2.0, SKY);
     let cy = pill_y + pill_h / 2.0;
     let mut buttons = Vec::new();
     let mut labels: Vec<Label> = Vec::new();
-    for (k, (action, on)) in actions.into_iter().enumerate() {
+    for (k, &(action, on)) in actions.iter().enumerate() {
         let x = x0 + k as f32 * (TB_BTN + TB_GAP);
         let hovered = st.hover == Some(action);
         let fill = match (on, hovered) {
@@ -470,8 +487,8 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
             c.round_rect(tx, 2.0, tw, TB_TIP - 8.0, (TB_TIP - 8.0) / 2.0, SKY);
             labels.push(label(tx as i32, 2, tw as i32, (TB_TIP - 8.0) as i32, name, 20, TEXT, Align::Center, true));
         }
-        let left = if k == 0 { 0.0 } else { x - TB_GAP / 2.0 };
-        let right = if k + 1 == actions.len() { w } else { x + TB_BTN + TB_GAP / 2.0 };
+        let left = if k == 0 { px0 } else { x - TB_GAP / 2.0 };
+        let right = if k + 1 == actions.len() { px1 } else { x + TB_BTN + TB_GAP / 2.0 };
         buttons.push(Button { x0: left as u32, x1: right as u32, action });
     }
     text::draw_all(&mut c, &labels);
@@ -592,18 +609,26 @@ pub struct MenuLayout {
     rows: Vec<(f32, f32, MenuHit)>,
 }
 
-/// Menu items: (label, is_monitor, already_open).
-pub type MenuItem = (String, bool, bool);
+/// What a menu row opens; rows come grouped in this order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceKind {
+    Monitor,
+    Addon,
+    Window,
+}
+
+/// Menu items: (label, kind, already_open).
+pub type MenuItem = (String, SourceKind, bool);
 
 impl MenuLayout {
     pub fn new(items: &[MenuItem]) -> Self {
         let mut rows = Vec::new();
         let mut y = MENU_HEAD;
-        let mut last_kind: Option<bool> = None;
-        for (i, (_, is_mon, _)) in items.iter().enumerate() {
-            if last_kind != Some(*is_mon) {
+        let mut last_kind: Option<SourceKind> = None;
+        for (i, (_, kind, _)) in items.iter().enumerate() {
+            if last_kind != Some(*kind) {
                 y += MENU_SECTION;
-                last_kind = Some(*is_mon);
+                last_kind = Some(*kind);
             }
             rows.push((y, y + MENU_ROW, MenuHit::Source(i)));
             y += MENU_ROW;
@@ -649,17 +674,21 @@ pub fn menu(items: &[MenuItem], hover: Option<MenuHit>, all_hidden: bool, prompt
     c.circle(GEAR.0 + GEAR.2 / 2.0, GEAR.1 + GEAR.2 / 2.0, GEAR.2 / 2.0, if gear_on { MINT } else { SKY_2 });
     icon_gear(&mut c, GEAR.0 + 13.0, GEAR.1 + 13.0, GEAR.2 - 26.0, if gear_on { INK } else { DIM }, if gear_on { MINT } else { SKY_2 });
 
-    let mut last_kind: Option<bool> = None;
-    for (i, (name, is_mon, open)) in items.iter().enumerate() {
+    let mut last_kind: Option<SourceKind> = None;
+    for (i, (name, kind, open)) in items.iter().enumerate() {
         let &(y0, _, _) = &lay.rows[i];
-        if last_kind != Some(*is_mon) {
-            last_kind = Some(*is_mon);
+        if last_kind != Some(*kind) {
+            last_kind = Some(*kind);
             labels.push(label(
                 32,
                 (y0 - MENU_SECTION + 6.0) as i32,
                 300,
                 30,
-                if *is_mon { tr("menu.monitors") } else { tr("menu.windows") },
+                match kind {
+                    SourceKind::Monitor => tr("menu.monitors"),
+                    SourceKind::Addon => tr("menu.addons"),
+                    SourceKind::Window => tr("menu.windows"),
+                },
                 18,
                 DIM,
                 Align::Left,
@@ -670,11 +699,10 @@ pub fn menu(items: &[MenuItem], hover: Option<MenuHit>, all_hidden: bool, prompt
         if hovered {
             c.round_rect(14.0, y0 + 3.0, w - 28.0, MENU_ROW - 6.0, 18.0, SKY_3);
         }
-        let icol = if *is_mon { LAVENDER } else { MINT };
-        if *is_mon {
-            icon_monitor(&mut c, 32.0, y0 + 14.0, 30.0, icol)
-        } else {
-            icon_window(&mut c, 32.0, y0 + 12.0, 30.0, icol)
+        match kind {
+            SourceKind::Monitor => icon_monitor(&mut c, 32.0, y0 + 14.0, 30.0, LAVENDER),
+            SourceKind::Addon => icon_addon(&mut c, 34.0, y0 + 13.0, 27.0, BULB),
+            SourceKind::Window => icon_window(&mut c, 32.0, y0 + 12.0, 30.0, MINT),
         }
         labels.push(label(80, y0 as i32, (w - 140.0) as i32, MENU_ROW as i32, name.clone(), 21, TEXT, Align::Left, false));
         if *open {
@@ -727,7 +755,7 @@ pub enum Ctrl {
 
 pub struct RowView {
     pub section: &'static str,
-    pub label: &'static str,
+    pub label: String,
     pub ctrl: Ctrl,
 }
 
@@ -875,7 +903,7 @@ pub fn settings(rows: &[RowView], tab: usize, hover: Option<SetHit>) -> (Canvas,
         if row_hover {
             c.round_rect(14.0, y0 + 3.0, w - 28.0, SET_ROW - 6.0, 18.0, [33, 37, 58, 200]);
         }
-        labels.push(label(32, y0 as i32, 300, SET_ROW as i32, r.label, 22, TEXT, Align::Left, false));
+        labels.push(label(32, y0 as i32, 300, SET_ROW as i32, r.label.clone(), 22, TEXT, Align::Left, false));
         let cy = y0 + SET_ROW / 2.0;
         match &r.ctrl {
             Ctrl::Num(text, dec, inc) => {
@@ -1139,7 +1167,11 @@ mod tests {
 
     #[test]
     fn menu_hit_rows_and_footer() {
-        let items: Vec<MenuItem> = vec![("모니터 1".into(), true, false), ("모니터 2".into(), true, false), ("창".into(), false, true)];
+        let items: Vec<MenuItem> = vec![
+            ("모니터 1".into(), SourceKind::Monitor, false),
+            ("모니터 2".into(), SourceKind::Monitor, false),
+            ("창".into(), SourceKind::Window, true),
+        ];
         let lay = MenuLayout::new(&items);
         let y_of = |i: usize| lay.rows[i].0 as u32 + 5;
         assert_eq!(lay.hit(100, y_of(0)), Some(MenuHit::Source(0)));
@@ -1156,8 +1188,8 @@ mod tests {
     #[test]
     fn settings_controls_hit() {
         let rows = vec![
-            RowView { section: "a", label: "n", ctrl: Ctrl::Num("1".into(), true, true) },
-            RowView { section: "b", label: "t", ctrl: Ctrl::Toggle(true) },
+            RowView { section: "a", label: "n".into(), ctrl: Ctrl::Num("1".into(), true, true) },
+            RowView { section: "b", label: "t".into(), ctrl: Ctrl::Toggle(true) },
         ];
         let lay0 = SettingsLayout::new(&rows, 0);
         let y0 = lay0.rows[0].1 as u32 + 30;
@@ -1175,14 +1207,19 @@ mod tests {
 
     #[test]
     fn toolbar_buttons_hit_regions_dont_overlap() {
-        let (_, b) = toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, hover: None });
-        assert_eq!(b.len(), 6);
-        // Hit areas tile the whole width: no gaps to miss, no overlaps.
-        assert_eq!(b[0].x0, 0);
-        assert_eq!(b.last().unwrap().x1, TB_W);
-        for w in b.windows(2) {
-            assert!(w[0].x1 <= w[1].x0 + 1 && w[1].x0 <= w[0].x1, "{}..{} vs {}..", w[0].x0, w[0].x1, w[1].x0);
+        // Six buttons; an add-on panel has only pin and close.
+        for (addon, n) in [(false, 6), (true, 2)] {
+            let (_, b) = toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon, hover: None });
+            assert_eq!(b.len(), n);
+            // Hit areas tile the pill: no gaps to miss, no overlaps.
+            for w in b.windows(2) {
+                assert!(w[0].x1 <= w[1].x0 + 1 && w[1].x0 <= w[0].x1, "{}..{} vs {}..", w[0].x0, w[0].x1, w[1].x0);
+            }
         }
+        assert_eq!(
+            toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon: false, hover: None }).1[5].x1,
+            TB_W
+        );
     }
 
     #[test]
@@ -1226,16 +1263,16 @@ mod tests {
         let save = |name: &str, c: &Canvas| std::fs::write(dir.join(name), crate::png::encode(c, None)).unwrap();
         crate::i18n::set("en");
         let items: Vec<MenuItem> = vec![
-            ("Monitor 1  ·  2560×1440".into(), true, true),
-            ("Monitor 2  ·  1920×1080".into(), true, false),
-            ("Discord".into(), false, false),
-            ("Spotify Premium".into(), false, false),
-            ("YouTube - Mozilla Firefox".into(), false, true),
+            ("Monitor 1  ·  2560×1440".into(), SourceKind::Monitor, true),
+            ("Monitor 2  ·  1920×1080".into(), SourceKind::Monitor, false),
+            ("Discord".into(), SourceKind::Window, false),
+            ("Spotify Premium".into(), SourceKind::Window, false),
+            ("YouTube - Mozilla Firefox".into(), SourceKind::Window, true),
         ];
         save("menu.png", &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
         save(
             "toolbar.png",
-            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: false, locked: false, hover: Some(Action::Pin) }).0,
+            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: false, locked: false, addon: false, hover: Some(Action::Pin) }).0,
         );
         let rows: Vec<RowView> = crate::settings::items()
             .into_iter()
@@ -1250,7 +1287,7 @@ mod tests {
                     crate::settings::Kind::Toggle => Ctrl::Toggle(true),
                     crate::settings::Kind::Action(a) => Ctrl::Action(tr(a)),
                 };
-                RowView { section: tr(it.section), label: tr(it.label), ctrl }
+                RowView { section: tr(it.section), label: tr(it.label).into(), ctrl }
             })
             .collect();
         save("settings.png", &settings(&rows, 0, Some(SetHit::Plus(2))).0);
@@ -1297,20 +1334,33 @@ mod tests {
             write_png(&dir.join(format!("wrist_{i}.png")), &wrist_frame(&base, *t));
         }
         let items: Vec<MenuItem> = vec![
-            ("모니터 1  ·  2560×1440".into(), true, true),
-            ("모니터 2  ·  1920×1080".into(), true, false),
-            ("Discord".into(), false, false),
-            ("카카오톡".into(), false, false),
-            ("Claude".into(), false, true),
+            ("모니터 1  ·  2560×1440".into(), SourceKind::Monitor, true),
+            ("모니터 2  ·  1920×1080".into(), SourceKind::Monitor, false),
+            ("UFO Deck".into(), SourceKind::Addon, true),
+            ("Discord".into(), SourceKind::Window, false),
+            ("카카오톡".into(), SourceKind::Window, false),
+            ("Claude".into(), SourceKind::Window, true),
         ];
         write_png(&dir.join("menu.png"), &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
         write_png(
             &dir.join("toolbar.png"),
-            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: true, locked: true, hover: None }).0,
+            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: true, locked: true, addon: false, hover: None }).0,
         );
         write_png(
             &dir.join("toolbar_hover.png"),
-            &toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, hover: Some(Action::Switch) }).0,
+            &toolbar(&ToolbarState {
+                live: false,
+                kb_open: false,
+                pinned: false,
+                locked: false,
+                addon: false,
+                hover: Some(Action::Switch),
+            })
+            .0,
+        );
+        write_png(
+            &dir.join("toolbar_addon.png"),
+            &toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon: true, hover: Some(Action::Pin) }).0,
         );
         write_png(
             &dir.join("side_toolbar.png"),
@@ -1329,7 +1379,7 @@ mod tests {
             write_png(&dir.join(format!("menu_{code}.png")), &menu(&items, None, false, tr("menu.prompt")).0);
             write_png(
                 &dir.join(format!("toolbar_{code}.png")),
-                &toolbar(&ToolbarState { live: false, kb_open: true, pinned: false, locked: false, hover: None }).0,
+                &toolbar(&ToolbarState { live: false, kb_open: true, pinned: false, locked: false, addon: false, hover: None }).0,
             );
         }
         crate::i18n::set("ko");
@@ -1341,11 +1391,11 @@ mod tests {
             write_png(&dir.join("key_hl_space_pressed.png"), &key_highlight_strip(space, true));
         }
         let rows = vec![
-            RowView { section: "화면", label: "가만히 볼 때", ctrl: Ctrl::Num("15 fps".into(), true, true) },
-            RowView { section: "화면", label: "가리킬 때", ctrl: Ctrl::Num("144 fps".into(), true, false) },
-            RowView { section: "손목", label: "24시간제", ctrl: Ctrl::Toggle(true) },
-            RowView { section: "손목", label: "시작 애니메이션", ctrl: Ctrl::Toggle(false) },
-            RowView { section: "손목", label: "시계 위치", ctrl: Ctrl::Action("처음대로") },
+            RowView { section: "화면", label: "가만히 볼 때".into(), ctrl: Ctrl::Num("15 fps".into(), true, true) },
+            RowView { section: "화면", label: "가리킬 때".into(), ctrl: Ctrl::Num("144 fps".into(), true, false) },
+            RowView { section: "손목", label: "24시간제".into(), ctrl: Ctrl::Toggle(true) },
+            RowView { section: "손목", label: "시작 애니메이션".into(), ctrl: Ctrl::Toggle(false) },
+            RowView { section: "손목", label: "시계 위치".into(), ctrl: Ctrl::Action("처음대로") },
         ];
         write_png(&dir.join("settings.png"), &settings(&rows, 0, Some(SetHit::Plus(0))).0);
         write_png(&dir.join("menu_gear.png"), &menu(&items, Some(MenuHit::Settings), false, tr("menu.prompt")).0);
