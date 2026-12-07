@@ -1887,8 +1887,14 @@ impl App {
                 if let Some(r) = self.panels[i].src.screen_rect() {
                     let sx = r.left as f32 + px * (r.right - r.left) as f32 / w;
                     let sy = r.top as f32 + py * (r.bottom - r.top) as f32 / ch;
-                    let other_busy = self.hands[1 - h].mouse_down.is_some();
-                    if self.mouse_hand != Some(h) && (!other_busy || trig_down) {
+                    // One hand owns the mouse. The other takes it over only by
+                    // clicking, or once the owner stops pointing at a panel —
+                    // otherwise two lasers on panels trade it every frame and
+                    // the cursor shakes between them.
+                    let other = 1 - h;
+                    let other_busy = self.hands[other].mouse_down.is_some();
+                    let other_owns = self.mouse_hand == Some(other) && matches!(self.hands[other].target, Some(Target::Panel(..)));
+                    if self.mouse_hand != Some(h) && (trig_down || r_down || (!other_busy && !other_owns)) {
                         self.mouse_hand = Some(h);
                     }
                     if self.mouse_hand == Some(h) {
