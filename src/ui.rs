@@ -1336,7 +1336,7 @@ mod tests {
         let items: Vec<MenuItem> = vec![
             ("모니터 1  ·  2560×1440".into(), SourceKind::Monitor, true),
             ("모니터 2  ·  1920×1080".into(), SourceKind::Monitor, false),
-            ("OBS Deck".into(), SourceKind::Addon, true),
+            ("UFO Deck".into(), SourceKind::Addon, true),
             ("Discord".into(), SourceKind::Window, false),
             ("카카오톡".into(), SourceKind::Window, false),
             ("Claude".into(), SourceKind::Window, true),

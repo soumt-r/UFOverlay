@@ -12,7 +12,7 @@ with Direct2D.
 ## What makes a window an add-on
 
 **Its window class name starts with `UFOverlay.Addon.`**, for example
-`UFOverlay.Addon.ObsDeck`. That's all UFOverlay checks. For such a window it:
+`UFOverlay.Addon.UfoDeck`. That's all UFOverlay checks. For such a window it:
 
 - lists it under **Add-ons** in the menu, even if it is a tool window hidden
   from the taskbar and Alt+Tab;
@@ -125,8 +125,8 @@ Add-ons live in the `addons` folder next to `ufoverlay.exe`
 
 ```
 addons\
-  ObsDeck.exe               a single exe, or
-  ObsDeck\ObsDeck.exe       a folder named like its exe, for add-ons with extra files
+  UfoDeck.exe               a single exe, or
+  UfoDeck\UfoDeck.exe       a folder named like its exe, for add-ons with extra files
 ```
 
 Each add-on shows up in **Settings → Add-ons** with a switch, **off by
