@@ -654,7 +654,7 @@ impl App {
                 held: None,
                 keys: ui::keyboard_keys(kbd::for_lcid(0x12)),
                 layout: kbd::for_lcid(0x12),
-                mods: ui::KbMods { shift: false, ctrl: false, alt: false },
+                mods: ui::KbMods::default(),
                 for_panel: None,
                 ime: ime::ImeState { lcid: 0x12, native: false },
                 ime_check_at: now,
@@ -1255,7 +1255,7 @@ impl App {
             ui::SideAction::Cut => 0x58,   // X
             ui::SideAction::Undo => 0x5A,  // Z
         };
-        input::key_press(vk, false, false, true, false);
+        input::key_press(vk, false, false, true, false, false);
         self.haptic_tap(h, 0.018, 230.0, 0.5);
         if self.cfg.key_sound {
             sound::click();
@@ -1685,7 +1685,7 @@ impl App {
             sound::click();
         }
         self.kb.hl_flash_until[hand] = Instant::now() + KEY_FLASH;
-        let kind = self.kb.keys[k].def.kind;
+        let kind = self.kb.mods.kind_of(&self.kb.keys[k].def);
         self.press_kind(kind);
     }
 
@@ -1693,9 +1693,9 @@ impl App {
         let m = &mut self.kb.mods;
         match kind {
             ui::KeyKind::Vk(vk, ext) => {
-                input::key_press(vk, ext, m.shift, m.ctrl, m.alt);
-                if m.shift || m.ctrl || m.alt {
-                    *m = ui::KbMods { shift: false, ctrl: false, alt: false };
+                input::key_press(vk, ext, m.shift, m.ctrl, m.alt, m.win);
+                if m.any() {
+                    *m = ui::KbMods::default();
                     self.redraw_keyboard();
                 }
             }
@@ -1709,6 +1709,16 @@ impl App {
             }
             ui::KeyKind::Alt => {
                 m.alt = !m.alt;
+                m.fn_on = false;
+                self.redraw_keyboard();
+            }
+            ui::KeyKind::Win => {
+                m.win = !m.win;
+                m.fn_on = false;
+                self.redraw_keyboard();
+            }
+            ui::KeyKind::Fn => {
+                m.fn_on = !m.fn_on;
                 self.redraw_keyboard();
             }
             ui::KeyKind::Ime => {
@@ -1722,7 +1732,7 @@ impl App {
                     ime::state().native != before.native
                 };
                 if !switched && self.kb.layout.ime_vk != 0 {
-                    input::key_press(self.kb.layout.ime_vk, false, false, false, false);
+                    input::key_press(self.kb.layout.ime_vk, false, false, false, false, false);
                 }
                 // Re-read the mode right away so the labels flip.
                 self.kb.ime_check_at = Instant::now() + Duration::from_millis(60);
@@ -2223,7 +2233,7 @@ impl App {
                         _ => (u, v),
                     };
                     if let Some(k) = self.key_index_at(pu, pv) {
-                        let repeatable = matches!(self.kb.keys[k].def.kind, ui::KeyKind::Vk(..));
+                        let repeatable = matches!(self.kb.mods.kind_of(&self.kb.keys[k].def), ui::KeyKind::Vk(..));
                         self.press_key_index(k, h);
                         self.hands[h].repeat = repeatable.then_some((k, now + KEY_REPEAT_DELAY));
                     }

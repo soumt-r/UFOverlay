@@ -10,7 +10,7 @@ rows = [
   "tab:1.5 q w e r t y u i o p lbracket rbracket backslash:1.5",
   "ime:1.75 a s d f g h j k l semicolon quote enter:2.25",
   "shift:1.75 z x c v b n m comma period slash up delete:2.25",
-  "ctrl:1.5 alt:1.5 0x1D=無変換:1.25 space:5.25 0x1C=変換:1.25 left down right close:1.25",
+  "ctrl:1.25 fn:1.25 alt:1.25 0x1D=無変換:1.25 space:4.5 0x1C=変換:1.25 left down right close:1.25",
 ]
 
 [ime]
