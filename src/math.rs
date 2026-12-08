@@ -139,9 +139,78 @@ pub fn ray_quad(o: V3, d: V3, tf: &Mat34, w: f32, h: f32) -> Option<(f32, f32, f
     Some((t, x / w + 0.5, 0.5 - y / h))
 }
 
+/// Like `ray_quad`, for a panel bent the way OpenVR curves overlays: around
+/// a vertical axis `r` metres in front of its centre, edges toward the
+/// viewer (curvature = w / (2πr)). u runs along the arc, so it matches the
+/// texture exactly. Only the inside (front) of the curve is hit.
+pub fn ray_curved(o: V3, d: V3, tf: &Mat34, w: f32, h: f32, r: f32) -> Option<(f32, f32, f32)> {
+    // Into panel space: x right, y up, z toward the viewer; axis at (0, r).
+    let inv = tf.inv_rigid();
+    let (lo, ld) = (inv.point(o), inv.dir(d));
+    let (ox, oz) = (lo.0, lo.2 - r);
+    let (dx, dz) = (ld.0, ld.2);
+    let a = dx * dx + dz * dz;
+    if a < 1e-9 {
+        return None;
+    }
+    let b = ox * dx + oz * dz;
+    let c = ox * ox + oz * oz - r * r;
+    let disc = b * b - a * c;
+    if disc < 0.0 {
+        return None;
+    }
+    let sq = disc.sqrt();
+    let half = w / (2.0 * r);
+    for t in [(-b - sq) / a, (-b + sq) / a] {
+        if t <= 0.0 {
+            continue;
+        }
+        let (x, z) = (ox + dx * t, oz + dz * t);
+        // The panel is the back wall (z < 0 from the axis); approach from inside.
+        if z >= 0.0 || x * dx + z * dz <= 0.0 {
+            continue;
+        }
+        let ang = x.atan2(-z);
+        let y = lo.1 + ld.1 * t;
+        if ang.abs() > half || y.abs() > h / 2.0 {
+            continue;
+        }
+        return Some((t, ang / (2.0 * half) + 0.5, 0.5 - y / h));
+    }
+    None
+}
+
+/// Where the curved panel's right edge is, and the yaw (radians) of a flat
+/// piece lying tangent there: (x, z, yaw) in panel space.
+pub fn curved_edge(w: f32, r: f32) -> (f32, f32, f32) {
+    let a = w / (2.0 * r);
+    (r * a.sin(), r * (1.0 - a.cos()), -a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curved_ray_matches_arc_position() {
+        // Panel 1 m wide at z = -2 facing +z; viewer at the origin.
+        let mut tf = Mat34::facing(V3(0., 0., -2.), V3(0., 0., 0.));
+        tf.set_pos(V3(0., 0., -2.));
+        let r = 1.5;
+        // Straight ahead: centre, at the panel distance.
+        let (t, u, v) = ray_curved(V3(0., 0., 0.), V3(0., 0., -1.), &tf, 1.0, 0.5, r).unwrap();
+        assert!((t - 2.0).abs() < 1e-4 && (u - 0.5).abs() < 1e-4 && (v - 0.5).abs() < 1e-4);
+        // Aim at the arc point a quarter of the width right of centre.
+        let s = 0.25f32;
+        let p = V3(r * (s / r).sin(), 0.1, -2. + r * (1. - (s / r).cos()));
+        let (t, u, v) = ray_curved(V3(0., 0., 0.), p.norm(), &tf, 1.0, 0.5, r).unwrap();
+        assert!((t - p.len()).abs() < 1e-4, "{t} vs {}", p.len());
+        assert!((u - 0.75).abs() < 1e-4, "{u}");
+        assert!((v - 0.3).abs() < 1e-4, "{v}");
+        // Past the edge, and from behind: no hit.
+        assert!(ray_curved(V3(0., 0., 0.), V3(0.4, 0., -1.).norm(), &tf, 1.0, 0.5, r).is_none());
+        assert!(ray_curved(V3(0., 0., -4.), V3(0., 0., 1.), &tf, 1.0, 0.5, r).is_none());
+    }
 
     fn close(a: &Mat34, b: &Mat34) -> bool {
         a.m.iter().flatten().zip(b.m.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-4)

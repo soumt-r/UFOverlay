@@ -287,6 +287,18 @@ fn icon_gather(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     c.circle(x + s * 0.5, y + s * 0.82, s * 0.1, col);
 }
 
+/// A panel seen from above: a bar bent by `bend` (0 flat .. 0.5 deep), ends up.
+fn icon_curve(c: &mut Canvas, x: f32, y: f32, s: f32, bend: f32, col: Rgba) {
+    let th = s * 0.13;
+    let n = 24;
+    for k in 0..=n {
+        let t = k as f32 / n as f32 * 2.0 - 1.0; // -1 .. 1
+        let px = x + s * (0.5 + 0.45 * t);
+        let py = y + s * (0.5 + bend * 0.5 * (1.0 - 2.0 * t * t).min(1.0)) - s * bend * 0.25;
+        c.circle(px, py, th / 2.0, col);
+    }
+}
+
 fn icon_close(c: &mut Canvas, x: f32, y: f32, s: f32, col: Rgba) {
     let t = s * 0.16;
     c.line(x + s * 0.2, y + s * 0.2, x + s * 0.8, y + s * 0.8, t, col);
@@ -387,9 +399,18 @@ pub enum Action {
     Keyboard,
     Pin,
     Switch,
+    /// Opens the panel options row (lock, curvature).
+    Options,
     Lock,
+    Flat,
+    Gentle,
+    Strong,
     Close,
 }
+
+/// Curvature presets (fraction of a half circle the panel bends through).
+pub const CURVE_GENTLE: f32 = 0.15;
+pub const CURVE_STRONG: f32 = 0.35;
 
 pub struct Button {
     pub x0: u32,
@@ -415,6 +436,10 @@ pub struct ToolbarState {
     pub locked: bool,
     /// An add-on panel: only pin and close.
     pub addon: bool,
+    /// The options row (lock, curvature) is showing instead of the main row.
+    pub options: bool,
+    /// Panel curvature, 0 = flat (see CURVE_GENTLE / CURVE_STRONG).
+    pub curve: f32,
     /// Button under a pointer: drawn lighter, with its name above it.
     pub hover: Option<Action>,
 }
@@ -427,8 +452,12 @@ fn tooltip(a: Action, st: &ToolbarState) -> &'static str {
         Action::Pin if st.pinned => tr("toolbar.unpin"),
         Action::Pin => tr("toolbar.pin"),
         Action::Switch => tr("toolbar.switch"),
+        Action::Options => tr("toolbar.options"),
         Action::Lock if st.locked => tr("toolbar.unlock"),
         Action::Lock => tr("toolbar.lock"),
+        Action::Flat => tr("toolbar.flat"),
+        Action::Gentle => tr("toolbar.gentle"),
+        Action::Strong => tr("toolbar.strong"),
         Action::Close => tr("toolbar.close"),
     }
 }
@@ -440,17 +469,29 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
     let mut c = Canvas::new(TB_W, TB_H, [0, 0, 0, 0]);
     let pill_y = TB_TIP;
     let pill_h = TB_H as f32 - TB_TIP;
-    let actions: Vec<(Action, bool)> = [
-        (Action::Live, st.live),
-        (Action::Keyboard, st.kb_open),
-        (Action::Pin, st.pinned),
-        (Action::Switch, false),
-        (Action::Lock, st.locked),
-        (Action::Close, false),
-    ]
-    .into_iter()
-    .filter(|(a, _)| !st.addon || matches!(a, Action::Pin | Action::Close))
-    .collect();
+    let near = |a: f32| (st.curve - a).abs() < 0.005;
+    let actions: Vec<(Action, bool)> = if st.options {
+        vec![
+            (Action::Lock, st.locked),
+            (Action::Flat, near(0.0)),
+            (Action::Gentle, near(CURVE_GENTLE)),
+            (Action::Strong, near(CURVE_STRONG)),
+            (Action::Options, true),
+        ]
+    } else {
+        [
+            (Action::Live, st.live),
+            (Action::Keyboard, st.kb_open),
+            (Action::Pin, st.pinned),
+            (Action::Switch, false),
+            // Lit while locked, so view-only stays visible from the main row.
+            (Action::Options, st.locked),
+            (Action::Close, false),
+        ]
+        .into_iter()
+        .filter(|(a, _)| !st.addon || matches!(a, Action::Pin | Action::Close))
+        .collect()
+    };
     let n = actions.len() as f32;
     let x0 = (w - (n * TB_BTN + (n - 1.0) * TB_GAP)) / 2.0;
     // Full width as always; an add-on's shorter row gets a pill that hugs it.
@@ -478,6 +519,11 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
             Action::Pin => icon_pin(&mut c, ix, iy, is, if on { INK } else { BULB }),
             Action::Switch => icon_swap(&mut c, ix, iy, is, LAVENDER),
             Action::Lock => icon_lock(&mut c, ix, iy, is, if on { INK } else { DIM }, fill, !on),
+            Action::Options if st.locked && !st.options => icon_lock(&mut c, ix, iy, is, INK, fill, false),
+            Action::Options => icon_gear(&mut c, ix, iy, is, if on { INK } else { DIM }, fill),
+            Action::Flat => icon_curve(&mut c, ix, iy, is, 0.0, if on { INK } else { LAVENDER }),
+            Action::Gentle => icon_curve(&mut c, ix, iy, is, 0.22, if on { INK } else { LAVENDER }),
+            Action::Strong => icon_curve(&mut c, ix, iy, is, 0.5, if on { INK } else { LAVENDER }),
             Action::Close => icon_close(&mut c, ix, iy, is, CLOSE),
         }
         if hovered {
@@ -1209,7 +1255,16 @@ mod tests {
     fn toolbar_buttons_hit_regions_dont_overlap() {
         // Six buttons; an add-on panel has only pin and close.
         for (addon, n) in [(false, 6), (true, 2)] {
-            let (_, b) = toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon, hover: None });
+            let (_, b) = toolbar(&ToolbarState {
+                live: false,
+                kb_open: false,
+                pinned: false,
+                locked: false,
+                addon,
+                options: false,
+                curve: 0.0,
+                hover: None,
+            });
             assert_eq!(b.len(), n);
             // Hit areas tile the pill: no gaps to miss, no overlaps.
             for w in b.windows(2) {
@@ -1217,9 +1272,33 @@ mod tests {
             }
         }
         assert_eq!(
-            toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon: false, hover: None }).1[5].x1,
+            toolbar(&ToolbarState {
+                live: false,
+                kb_open: false,
+                pinned: false,
+                locked: false,
+                addon: false,
+                options: false,
+                curve: 0.0,
+                hover: None
+            })
+            .1[5]
+                .x1,
             TB_W
         );
+        // Options row: lock, flat, gentle, strong, back.
+        let (_, b) = toolbar(&ToolbarState {
+            live: false,
+            kb_open: false,
+            pinned: false,
+            locked: false,
+            addon: false,
+            options: true,
+            curve: 0.0,
+            hover: None,
+        });
+        let acts: Vec<Action> = b.iter().map(|b| b.action).collect();
+        assert_eq!(acts, [Action::Lock, Action::Flat, Action::Gentle, Action::Strong, Action::Options]);
     }
 
     #[test]
@@ -1272,7 +1351,17 @@ mod tests {
         save("menu.png", &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
         save(
             "toolbar.png",
-            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: false, locked: false, addon: false, hover: Some(Action::Pin) }).0,
+            &toolbar(&ToolbarState {
+                live: true,
+                kb_open: false,
+                pinned: false,
+                locked: false,
+                addon: false,
+                options: false,
+                curve: 0.0,
+                hover: Some(Action::Pin),
+            })
+            .0,
         );
         let rows: Vec<RowView> = crate::settings::items()
             .into_iter()
@@ -1344,7 +1433,17 @@ mod tests {
         write_png(&dir.join("menu.png"), &menu(&items, Some(MenuHit::Source(1)), false, tr("menu.prompt")).0);
         write_png(
             &dir.join("toolbar.png"),
-            &toolbar(&ToolbarState { live: true, kb_open: false, pinned: true, locked: true, addon: false, hover: None }).0,
+            &toolbar(&ToolbarState {
+                live: true,
+                kb_open: false,
+                pinned: true,
+                locked: true,
+                addon: false,
+                options: false,
+                curve: 0.0,
+                hover: None,
+            })
+            .0,
         );
         write_png(
             &dir.join("toolbar_hover.png"),
@@ -1354,13 +1453,39 @@ mod tests {
                 pinned: false,
                 locked: false,
                 addon: false,
+                options: false,
+                curve: 0.0,
                 hover: Some(Action::Switch),
             })
             .0,
         );
         write_png(
             &dir.join("toolbar_addon.png"),
-            &toolbar(&ToolbarState { live: false, kb_open: false, pinned: false, locked: false, addon: true, hover: Some(Action::Pin) }).0,
+            &toolbar(&ToolbarState {
+                live: false,
+                kb_open: false,
+                pinned: false,
+                locked: false,
+                addon: true,
+                options: false,
+                curve: 0.0,
+                hover: Some(Action::Pin),
+            })
+            .0,
+        );
+        write_png(
+            &dir.join("toolbar_options.png"),
+            &toolbar(&ToolbarState {
+                live: false,
+                kb_open: false,
+                pinned: false,
+                locked: true,
+                addon: false,
+                options: true,
+                curve: CURVE_GENTLE,
+                hover: Some(Action::Strong),
+            })
+            .0,
         );
         write_png(
             &dir.join("side_toolbar.png"),
@@ -1379,7 +1504,17 @@ mod tests {
             write_png(&dir.join(format!("menu_{code}.png")), &menu(&items, None, false, tr("menu.prompt")).0);
             write_png(
                 &dir.join(format!("toolbar_{code}.png")),
-                &toolbar(&ToolbarState { live: false, kb_open: true, pinned: false, locked: false, addon: false, hover: None }).0,
+                &toolbar(&ToolbarState {
+                    live: false,
+                    kb_open: true,
+                    pinned: false,
+                    locked: false,
+                    addon: false,
+                    options: false,
+                    curve: 0.0,
+                    hover: None,
+                })
+                .0,
             );
         }
         crate::i18n::set("ko");
