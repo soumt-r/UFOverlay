@@ -26,6 +26,7 @@ mod input;
 mod kbd;
 mod layout;
 mod math;
+mod num;
 mod png;
 mod settings;
 mod sound;
@@ -35,6 +36,7 @@ mod tinytoml;
 mod ui;
 mod vr;
 
+use num::Clampf;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write as _;
@@ -113,6 +115,42 @@ fn is_addon_src(src: &Source) -> bool {
 
 fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default()
+}
+
+fn wide_path(p: &std::path::Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// Names in `dir` as (name, is a folder). Plain Win32 instead of
+/// std::fs::read_dir, which costs a few KB of exe for the same thing.
+fn list_dir(dir: &std::path::Path) -> Vec<(String, bool)> {
+    use windows::Win32::Storage::FileSystem::*;
+    let pattern = wide_path(&dir.join("*"));
+    let mut fd = WIN32_FIND_DATAW::default();
+    let mut out = Vec::new();
+    let Ok(h) = (unsafe { FindFirstFileW(windows::core::PCWSTR(pattern.as_ptr()), &mut fd) }) else { return out };
+    loop {
+        let n = fd.cFileName.iter().position(|&c| c == 0).unwrap_or(fd.cFileName.len());
+        let name = String::from_utf16_lossy(&fd.cFileName[..n]);
+        if name != "." && name != ".." {
+            out.push((name, fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0));
+        }
+        if unsafe { FindNextFileW(h, &mut fd) }.is_err() {
+            break;
+        }
+    }
+    unsafe {
+        let _ = FindClose(h);
+    }
+    out
+}
+
+/// `p` exists and is a file (not a folder).
+fn is_file(p: &std::path::Path) -> bool {
+    use windows::Win32::Storage::FileSystem::*;
+    let a = unsafe { GetFileAttributesW(windows::core::PCWSTR(wide_path(p).as_ptr())) };
+    a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_DIRECTORY.0 == 0
 }
 
 fn edge(b: (bool, bool)) -> (bool, bool) {
@@ -205,11 +243,11 @@ fn grab_panel_tf(panel: &Mat34, view: Option<(V3, V3, V3)>) -> Mat34 {
 /// Exponential pointer filter that follows fast swings but calms small
 /// tremors: the slower the aim moves, the more it is smoothed.
 fn smooth_pose(prev: &Mat34, cur: &Mat34, dt: f32, strength: u32) -> Mat34 {
-    let ang_speed = prev.forward().dot(cur.forward()).clamp(-1.0, 1.0).acos() / dt.max(1e-3);
+    let ang_speed = prev.forward().dot(cur.forward()).clampf(-1.0, 1.0).acos() / dt.max(1e-3);
     let lin_speed = (cur.pos() - prev.pos()).len() / dt.max(1e-3);
     let a_min = if strength >= 2 { 0.10 } else { 0.28 };
     // Turning (rad/s) or moving (m/s) quickly → follow; holding still → damp.
-    let a = (a_min + ang_speed / 2.5 + lin_speed / 0.8).clamp(a_min, 1.0);
+    let a = (a_min + ang_speed / 2.5 + lin_speed / 0.8).clampf(a_min, 1.0);
     // Make the filter independent of tick rate (11 ms reference).
     let a = 1.0 - (1.0 - a).powf(dt / 0.011);
     let lerp = |p: V3, c: V3| p + (c - p) * a;
@@ -251,7 +289,7 @@ struct Boot {
 }
 
 fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
+    let t = t.clampf(0.0, 1.0);
     if t < 0.5 {
         4.0 * t * t * t
     } else {
@@ -324,7 +362,7 @@ impl Panel {
         }
     }
     fn tb_w(&self) -> f32 {
-        (self.width_m * 0.25).clamp(0.22, 0.30)
+        (self.width_m * 0.25).clampf(0.22, 0.30)
     }
     fn tb_h(&self) -> f32 {
         self.tb_w() * ui::TB_H as f32 / ui::TB_W as f32
@@ -481,7 +519,8 @@ struct App {
     wrist_next_frame: Instant,
     t0: Instant,
     tweens: Vec<Tween>,
-    images: std::collections::HashMap<Handle, ImageSlot>,
+    /// Per overlay; a short list (a few dozen overlays), no hashing needed.
+    images: Vec<(Handle, ImageSlot)>,
     /// Keep the wrist shown (e.g. right after the boot beam) until this instant.
     wrist_force_until: Instant,
     boot: Option<Boot>,
@@ -641,7 +680,7 @@ impl App {
             wrist_next_frame: now,
             t0: now,
             tweens: Vec::new(),
-            images: std::collections::HashMap::new(),
+            images: Vec::new(),
             wrist_force_until: now,
             boot: None,
             boot_pending: cfg_boot_anim,
@@ -662,7 +701,14 @@ impl App {
     /// Show a CPU-drawn image on an overlay through our own GPU texture.
     fn set_image(&mut self, handle: Handle, c: &ui::Canvas) {
         use windows::core::Interface;
-        let slot = self.images.entry(handle).or_default();
+        let k = match self.images.iter().position(|e| e.0 == handle) {
+            Some(k) => k,
+            None => {
+                self.images.push((handle, ImageSlot::default()));
+                self.images.len() - 1
+            }
+        };
+        let slot = &mut self.images[k].1;
         let i = slot.next;
         slot.next ^= 1;
         let fits = matches!(&slot.tex[i], Some((_, w, h)) if *w == c.w && *h == c.h);
@@ -908,8 +954,8 @@ impl App {
             Source::Monitor { .. } => 1.2,
             // Add-ons are control pads: a fixed 0.6 mm per pixel, so a
             // 500 px add-on is a 30 cm panel however big the PC screen is.
-            Source::Window { hwnd, .. } if addon::is_addon(hwnd) => (cap.w as f32 * 0.0006).clamp(0.12, 1.2),
-            Source::Window { .. } => (cap.w as f32 / 1500.0).clamp(0.35, 1.4),
+            Source::Window { hwnd, .. } if addon::is_addon(hwnd) => (cap.w as f32 * 0.0006).clampf(0.12, 1.2),
+            Source::Window { .. } => (cap.w as f32 / 1500.0).clampf(0.35, 1.4),
         });
         self.vr.set_width(handle, width_m);
         self.vr.set_alpha(handle, self.cfg.panel_alpha);
@@ -968,7 +1014,7 @@ impl App {
         let p = self.panel_tf(&self.panels[i]).pos();
         let to_eye = eye - p;
         let d = to_eye.len();
-        let step = (d - 0.75).clamp(0.05, (d * 0.25).min(0.35));
+        let step = (d - 0.75).clampf(0.05, (d * 0.25).min(0.35));
         let pos = p + to_eye.norm() * step;
         self.open_menu_at(Some(Mat34::facing_up(pos, eye, up)));
         self.menu_for = Some(id);
@@ -1152,8 +1198,7 @@ impl App {
         self.vr.destroy_overlay(p.handle);
         self.vr.destroy_overlay(p.tb);
         self.vr.destroy_overlay(p.stb);
-        self.images.remove(&p.tb);
-        self.images.remove(&p.stb);
+        self.images.retain(|e| e.0 != p.tb && e.0 != p.stb);
         for h in &mut self.hands {
             if h.holding == Some(Held::Panel(id)) {
                 h.holding = None;
@@ -1989,7 +2034,7 @@ impl App {
                     // clearly wins, so pushing it away doesn't bend it by accident.
                     let bending = self.cfg.stick_curve && self.zoom.is_none() && sx.abs() > 0.4 && sx.abs() > sy.abs() * 1.5;
                     if bending {
-                        let c = (self.panels[i].curve + sx * 0.35 * dt).clamp(0.0, 0.63);
+                        let c = (self.panels[i].curve + sx * 0.35 * dt).clampf(0.0, 0.63);
                         if c != self.panels[i].curve {
                             self.panels[i].curve = c;
                             self.apply_panel_tf(i);
@@ -1999,7 +2044,7 @@ impl App {
                             let t = rel.pos();
                             let dist = t.len();
                             if dist > 1e-3 {
-                                let nd = (dist + sy * self.cfg.push_speed * dt).clamp(0.12, 15.0);
+                                let nd = (dist + sy * self.cfg.push_speed * dt).clampf(0.12, 15.0);
                                 rel.set_pos(t * (nd / dist));
                                 self.panels[i].held = Some((hh, rel));
                                 self.apply_panel_tf(i);
@@ -2300,7 +2345,7 @@ impl App {
         let thr = self.drag_threshold_deg();
         match (&mut self.hands[h].press, aim_fwd) {
             (Some(p), Some(f)) => {
-                if !p.dragging && p.fwd.dot(f).clamp(-1.0, 1.0).acos().to_degrees() > thr {
+                if !p.dragging && p.fwd.dot(f).clampf(-1.0, 1.0).acos().to_degrees() > thr {
                     p.dragging = true;
                 }
                 p.dragging
@@ -2386,7 +2431,7 @@ impl App {
         let Some(z) = &self.zoom else { return };
         let (Some(a), Some(b)) = (self.hands[0].raw, self.hands[1].raw) else { return };
         let Some(i) = self.panel_idx(z.panel) else { return };
-        let target = (z.w0 * (a.pos() - b.pos()).len() / z.d0).clamp(0.1, 8.0);
+        let target = (z.w0 * (a.pos() - b.pos()).len() / z.d0).clampf(0.1, 8.0);
         // Ease toward the two-hand width so hand tremor doesn't wobble the size.
         let k = if self.cfg.smoothing > 0 { 1.0 - (1.0 - 0.3f32).powf(dt / 0.011) } else { 1.0 };
         let w = self.panels[i].width_m + (target - self.panels[i].width_m) * k;
@@ -2418,7 +2463,7 @@ impl App {
         let hit = aim.pos() + aim.forward() * dist;
         tf.set_pos(hit + tf.col(2) * 0.003);
         // Grow slightly with distance so it stays visible far away.
-        let w = (0.009 + 0.008 * dist).clamp(0.01, 0.05);
+        let w = (0.009 + 0.008 * dist).clampf(0.01, 0.05);
         if (w - cursor_w).abs() / cursor_w > 0.08 {
             self.vr.set_width(cursor, w);
             self.hands[h].cursor_w = w;
@@ -2575,7 +2620,7 @@ impl App {
             }
         }
         if want && !self.tweens.iter().any(|t| t.handle == wh) {
-            let a = if forced || self.wrist_held.is_some() || pointed { 1.0 } else { ((facing - 0.25) / 0.3).clamp(0.0, 1.0) };
+            let a = if forced || self.wrist_held.is_some() || pointed { 1.0 } else { ((facing - 0.25) / 0.3).clampf(0.0, 1.0) };
             if (a - self.wrist_alpha).abs() > 0.06 || (a == 1.0 && self.wrist_alpha != 1.0) {
                 self.vr.set_alpha(wh, a);
                 self.wrist_alpha = a;
@@ -2681,7 +2726,7 @@ impl App {
         };
         self.set_image(handle, &c);
         self.vr.set_width(handle, width);
-        self.vr.set_alpha(handle, alpha.clamp(0.0, 1.0));
+        self.vr.set_alpha(handle, alpha.clampf(0.0, 1.0));
         // The overlay centre is the canvas centre; the saucer sits higher, so
         // drop the quad so the saucer (not the beam) lands on target.
         let mut tf = tf;
@@ -2709,7 +2754,7 @@ impl App {
     fn end_boot(&mut self) {
         if let Some(b) = self.boot.take() {
             self.vr.destroy_overlay(b.handle);
-            self.images.remove(&b.handle);
+            self.images.retain(|e| e.0 != b.handle);
             log!("boot flight done (landed on wrist: {})", b.beamed);
         }
         self.boot_pending = false;
@@ -3005,7 +3050,7 @@ fn main() {
         log!("UFOverlay is already running");
         return;
     }
-    log!("UFOverlay {} — {:?}", env!("CARGO_PKG_VERSION"), cfg);
+    log!("UFOverlay {} — {}", env!("CARGO_PKG_VERSION"), cfg.summary());
     let mut app = match App::new(cfg, ini) {
         Ok(a) => a,
         Err(e) => {
@@ -3096,11 +3141,11 @@ mod tests {
         let prev = aim_at(0.0);
         // 0.3° tremor in one 11 ms tick → heavily damped.
         let small = smooth_pose(&prev, &aim_at(0.3), 0.011, 1);
-        let moved = small.forward().dot(prev.forward()).clamp(-1., 1.).acos().to_degrees();
+        let moved = small.forward().dot(prev.forward()).clampf(-1., 1.).acos().to_degrees();
         assert!(moved < 0.15, "tremor moved {moved}°");
         // A deliberate 20° flick in one tick → mostly followed.
         let big = smooth_pose(&prev, &aim_at(20.0), 0.011, 1);
-        let moved = big.forward().dot(prev.forward()).clamp(-1., 1.).acos().to_degrees();
+        let moved = big.forward().dot(prev.forward()).clampf(-1., 1.).acos().to_degrees();
         assert!(moved > 15.0, "flick only moved {moved}°");
         // Result stays a proper rotation.
         assert!((big.col(0).dot(big.col(1))).abs() < 1e-4 && (big.col(2).len() - 1.0).abs() < 1e-4);
@@ -3157,7 +3202,7 @@ mod tests {
         let rel = hand0.inv_rigid().mul(&faced);
         let hand1 = Mat34::pitch_translate(-40.0, [0.2, 1.2, -0.3]);
         let tilted = hand1.mul(&rel);
-        let angle = faced.col(1).dot(tilted.col(1)).clamp(-1., 1.).acos().to_degrees();
+        let angle = faced.col(1).dot(tilted.col(1)).clampf(-1., 1.).acos().to_degrees();
         assert!((angle - 40.0).abs() < 1.5, "expected ~40° tilt, got {angle}°");
     }
 }

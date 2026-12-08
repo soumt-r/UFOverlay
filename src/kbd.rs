@@ -62,13 +62,16 @@ const BUILTIN: &[(&str, &str)] = &[
 /// `(file stem, contents)` of every `*.toml` in a drop-in folder.
 pub fn user_files(dir: Option<&Path>) -> Vec<(String, String)> {
     let Some(dir) = dir else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<(String, String)> = rd
-        .flatten()
-        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("toml"))
-        .filter_map(|e| {
-            let stem = e.path().file_stem()?.to_string_lossy().to_string();
-            Some((stem, std::fs::read_to_string(e.path()).ok()?))
+    let mut out: Vec<(String, String)> = crate::list_dir(dir)
+        .into_iter()
+        .filter(|(_, is_dir)| !is_dir)
+        .filter_map(|(name, _)| {
+            let p = dir.join(&name);
+            if p.extension().and_then(|x| x.to_str()) != Some("toml") {
+                return None;
+            }
+            let stem = p.file_stem()?.to_string_lossy().to_string();
+            Some((stem, std::fs::read_to_string(&p).ok()?))
         })
         .collect();
     out.sort();
@@ -185,7 +188,7 @@ pub fn parse(code: &str, src: &str) -> Result<Layout, String> {
         let keys = keys?;
         let w: f32 = keys.iter().map(|k| k.width).sum();
         if (w - ROW_UNITS).abs() > 0.01 {
-            return Err(format!("row {} is {w} units wide, must be {ROW_UNITS}", i + 1));
+            return Err(format!("row {} is {} units wide, must be {}", i + 1, crate::num::trim(w, 2), crate::num::trim(ROW_UNITS, 2)));
         }
         l.rows.push(keys);
     }

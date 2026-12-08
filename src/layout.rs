@@ -2,6 +2,7 @@
 //! tab-separated. Windows are re-found by (exe, class) and preferably title,
 //! because HWNDs don't survive a restart; monitors by their desktop rectangle.
 
+use crate::num::Clampf;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +26,7 @@ pub struct Saved {
 }
 
 fn floats(m: &[f32; 12]) -> String {
-    m.iter().map(|v| format!("{v:.5}")).collect::<Vec<_>>().join(",")
+    m.iter().map(|&v| crate::num::fixed(v, 5)).collect::<Vec<_>>().join(",")
 }
 
 fn parse12(s: &str) -> Option<[f32; 12]> {
@@ -51,8 +52,8 @@ pub fn encode(panels: &[Saved]) -> String {
         // flags: bit 0 = video (live), bit 1 = input locked, bits 2..8 =
         // curvature in hundredths. Old files have 0..3, and old versions
         // still read the low bits.
-        let flags = p.live as u8 | (p.locked as u8) << 1 | ((p.curve * 100.0).round().clamp(0.0, 63.0) as u8) << 2;
-        let common = format!("{:.4}\t{}\t{}\t{}", p.width, flags, floats(&p.world), attach);
+        let flags = p.live as u8 | (p.locked as u8) << 1 | ((p.curve * 100.0).round().clampf(0.0, 63.0) as u8) << 2;
+        let common = format!("{}\t{}\t{}\t{}", crate::num::fixed(p.width, 4), flags, floats(&p.world), attach);
         match &p.src {
             SavedSrc::Monitor { rect } => {
                 out.push_str(&format!("monitor\t{},{},{},{}\t{common}\n", rect[0], rect[1], rect[2], rect[3]));

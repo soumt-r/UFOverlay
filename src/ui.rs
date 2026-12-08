@@ -6,6 +6,7 @@
 
 use crate::i18n::tr;
 use crate::ime::ImeState;
+use crate::num::Clampf;
 use crate::text::{self, label, Align, Label};
 
 pub type Rgba = [u8; 4];
@@ -45,7 +46,7 @@ impl Canvas {
         if x < 0 || y < 0 || x as u32 >= self.w || y as u32 >= self.h {
             return;
         }
-        let a = c[3] as f32 / 255.0 * cov.clamp(0.0, 1.0);
+        let a = c[3] as f32 / 255.0 * cov.clampf(0.0, 1.0);
         if a <= 0.0 {
             return;
         }
@@ -54,7 +55,7 @@ impl Canvas {
         let oa = a + da * (1.0 - a);
         for (k, &src) in c.iter().take(3).enumerate() {
             let v = (src as f32 * a + self.px[i + k] as f32 * da * (1.0 - a)) / oa.max(1e-6);
-            self.px[i + k] = v.round().clamp(0.0, 255.0) as u8;
+            self.px[i + k] = v.round().clampf(0.0, 255.0) as u8;
         }
         self.px[i + 3] = (oa * 255.0).round() as u8;
     }
@@ -109,7 +110,7 @@ impl Canvas {
         let r = thick / 2.0;
         self.fill_sdf(ax.min(bx) - r - 1.0, ay.min(by) - r - 1.0, ax.max(bx) + r + 1.0, ay.max(by) + r + 1.0, c, |px, py| {
             let (pax, pay, bax, bay) = (px - ax, py - ay, bx - ax, by - ay);
-            let t = ((pax * bax + pay * bay) / (bax * bax + bay * bay).max(1e-6)).clamp(0.0, 1.0);
+            let t = ((pax * bax + pay * bay) / (bax * bax + bay * bay).max(1e-6)).clampf(0.0, 1.0);
             ((pax - bax * t).powi(2) + (pay - bay * t).powi(2)).sqrt() - r
         });
     }
@@ -150,7 +151,7 @@ pub fn mascot(c: &mut Canvas, cx: f32, cy: f32, size: f32, t: f32, beam: bool) {
         let top = cy + s * 0.1;
         let bot = cy + s * 0.48 - bob;
         c.fill_sdf(cx - s * 0.3, top, cx + s * 0.3, bot, [MINT[0], MINT[1], MINT[2], a / 2], |px, py| {
-            let k = ((py - top) / (bot - top)).clamp(0.0, 1.0);
+            let k = ((py - top) / (bot - top)).clampf(0.0, 1.0);
             (px - cx).abs() - (s * 0.1 + s * 0.16 * k)
         });
     }
@@ -528,8 +529,8 @@ pub fn toolbar(st: &ToolbarState) -> (Canvas, Vec<Button>) {
         }
         if hovered {
             let name = tooltip(action, st);
-            let tw = (name.chars().count() as f32 * 15.0 + 32.0).clamp(90.0, w);
-            let tx = (x + TB_BTN / 2.0 - tw / 2.0).clamp(0.0, w - tw);
+            let tw = (name.chars().count() as f32 * 15.0 + 32.0).clampf(90.0, w);
+            let tx = (x + TB_BTN / 2.0 - tw / 2.0).clampf(0.0, w - tw);
             c.round_rect(tx, 2.0, tw, TB_TIP - 8.0, (TB_TIP - 8.0) / 2.0, SKY);
             labels.push(label(tx as i32, 2, tw as i32, (TB_TIP - 8.0) as i32, name, 20, TEXT, Align::Center, true));
         }
@@ -617,9 +618,9 @@ pub fn side_toolbar(st: &SideToolbarState) -> (Canvas, Vec<SideButton>) {
             let name = side_tooltip(action);
             let tx = STB_PILL_W + 8.0;
             let max_tw = STB_W as f32 - tx - 2.0;
-            let tw = (name.chars().count() as f32 * 14.0 + 36.0).clamp(110.0, max_tw);
+            let tw = (name.chars().count() as f32 * 14.0 + 36.0).clampf(110.0, max_tw);
             let th = TB_TIP - 8.0;
-            let ty = (y + STB_BTN / 2.0 - th / 2.0).clamp(2.0, h - th - 2.0);
+            let ty = (y + STB_BTN / 2.0 - th / 2.0).clampf(2.0, h - th - 2.0);
             c.round_rect(tx, ty, tw, th, th / 2.0, SKY);
             labels.push(label(tx as i32, ty as i32, tw as i32, th as i32, name, 20, TEXT, Align::Center, true));
         }
@@ -1181,7 +1182,7 @@ pub fn wrist_base(info: &WristInfo) -> Canvas {
     let mut x = 142.0;
     for (name, pct, charging) in &info.batteries {
         let y = 96.0;
-        let v = pct.unwrap_or(0.0).clamp(0.0, 1.0);
+        let v = pct.unwrap_or(0.0).clampf(0.0, 1.0);
         let col = if *charging {
             MINT
         } else if pct.is_some() && v <= 0.2 {

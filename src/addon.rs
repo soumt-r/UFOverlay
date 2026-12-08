@@ -215,19 +215,12 @@ pub fn folder(exe_dir: &Path) -> PathBuf {
 /// `addons\Name.exe` and `addons\Name\Name.exe`, sorted by name.
 pub fn installed(exe_dir: &Path) -> Vec<Installed> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(folder(exe_dir)) else { return out };
-    for e in rd.flatten() {
-        let p = e.path();
-        let exe = if p.is_dir() {
-            match p.file_name() {
-                Some(n) => p.join(n).with_extension("exe"),
-                None => continue,
-            }
-        } else {
-            p
-        };
+    let dir = folder(exe_dir);
+    for (name, is_dir) in crate::list_dir(&dir) {
+        let p = dir.join(&name);
+        let exe = if is_dir { p.join(&name).with_extension("exe") } else { p };
         let is_exe = exe.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
-        if !is_exe || !exe.is_file() {
+        if !is_exe || !crate::is_file(&exe) {
             continue;
         }
         if let Some(name) = exe.file_stem().map(|s| s.to_string_lossy().into_owned()) {
