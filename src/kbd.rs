@@ -74,7 +74,7 @@ pub fn user_files(dir: Option<&Path>) -> Vec<(String, String)> {
             Some((stem, std::fs::read_to_string(&p).ok()?))
         })
         .collect();
-    out.sort();
+    out.sort_unstable();
     out
 }
 

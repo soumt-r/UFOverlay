@@ -227,7 +227,7 @@ pub fn installed(exe_dir: &Path) -> Vec<Installed> {
             out.push(Installed { name, exe });
         }
     }
-    out.sort_by_key(|a| a.name.to_lowercase());
+    out.sort_unstable_by_key(|a| a.name.to_lowercase());
     out
 }
 
