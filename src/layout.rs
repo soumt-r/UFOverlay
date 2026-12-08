@@ -17,6 +17,8 @@ pub struct Saved {
     pub live: bool,
     /// Input locked (view only).
     pub locked: bool,
+    /// Curvature (0 flat .. 0.63), kept to hundredths.
+    pub curve: f32,
     pub world: [f32; 12],
     /// (hand, panel-in-controller transform) for panels carried on a hand.
     pub attached: Option<(usize, [f32; 12])>,
@@ -46,8 +48,10 @@ pub fn encode(panels: &[Saved]) -> String {
             Some((h, m)) => format!("{h}:{}", floats(m)),
             None => "-".into(),
         };
-        // flags: bit 0 = video (live), bit 1 = input locked. Old files have 0/1.
-        let flags = p.live as u8 | (p.locked as u8) << 1;
+        // flags: bit 0 = video (live), bit 1 = input locked, bits 2..8 =
+        // curvature in hundredths. Old files have 0..3, and old versions
+        // still read the low bits.
+        let flags = p.live as u8 | (p.locked as u8) << 1 | ((p.curve * 100.0).round().clamp(0.0, 63.0) as u8) << 2;
         let common = format!("{:.4}\t{}\t{}\t{}", p.width, flags, floats(&p.world), attach);
         match &p.src {
             SavedSrc::Monitor { rect } => {
@@ -84,7 +88,7 @@ pub fn decode(txt: &str) -> Vec<Saved> {
         let (Ok(width), Some(world)) = (rest[0].parse::<f32>(), parse12(rest[2])) else { continue };
         let attached = rest[3].split_once(':').and_then(|(h, m)| Some((h.parse::<usize>().ok()?.min(1), parse12(m)?)));
         let flags: u8 = rest[1].parse().unwrap_or(0);
-        out.push(Saved { src, width, live: flags & 1 != 0, locked: flags & 2 != 0, world, attached });
+        out.push(Saved { src, width, live: flags & 1 != 0, locked: flags & 2 != 0, curve: (flags >> 2) as f32 / 100.0, world, attached });
     }
     out
 }
@@ -105,12 +109,21 @@ mod tests {
     fn roundtrip_monitor_and_window() {
         let m = [1., 0., 0., 0.5, 0., 1., 0., 1.4, 0., 0., 1., -1.];
         let panels = vec![
-            Saved { src: SavedSrc::Monitor { rect: [0, 0, 2560, 1440] }, width: 1.2, live: false, locked: true, world: m, attached: None },
+            Saved {
+                src: SavedSrc::Monitor { rect: [0, 0, 2560, 1440] },
+                width: 1.2,
+                live: false,
+                locked: true,
+                curve: 0.35,
+                world: m,
+                attached: None,
+            },
             Saved {
                 src: SavedSrc::Window { exe: "Discord.exe".into(), class: "Chrome_WidgetWin_1".into(), title: "#일반\t| 서버".into() },
                 width: 0.6,
                 live: true,
                 locked: false,
+                curve: 0.0,
                 world: m,
                 attached: Some((0, m)),
             },

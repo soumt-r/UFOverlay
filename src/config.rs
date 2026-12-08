@@ -34,6 +34,8 @@ pub struct Config {
     pub macro_toolbar: bool,
     /// Pointer jitter filter: 0 off, 1 light, 2 strong.
     pub smoothing: u32,
+    /// Stick left/right bends a held panel.
+    pub stick_curve: bool,
     /// Watch on the right hand, pointer on the left.
     pub left_handed: bool,
     /// Relaunch elevated (via a scheduled task) so admin windows accept input.
@@ -62,6 +64,7 @@ impl Default for Config {
             boot_anim: true,
             block_input: true,
             smoothing: 1,
+            stick_curve: false,
             key_sound: true,
             macro_toolbar: true,
             left_handed: false,
@@ -100,6 +103,7 @@ impl Config {
                 "boot_anim" => c.boot_anim = b(),
                 "block_input" => c.block_input = b(),
                 "smoothing" => c.smoothing = v.parse().unwrap_or(c.smoothing),
+                "stick_curve" => c.stick_curve = b(),
                 "key_sound" => c.key_sound = b(),
                 "macro_toolbar" => c.macro_toolbar = b(),
                 "left_handed" => c.left_handed = b(),
@@ -152,6 +156,7 @@ wrist_lock = {}          # true: the watch can't be grabbed / moved
 boot_anim = {}           # UFO flies in and beams the watch on at startup
 block_input = {}         # hide trigger/grip/stick from the game while pointing at UFOverlay
 smoothing = {}           # pointer / grab jitter filter: 0 off, 1 light, 2 strong
+stick_curve = {}         # stick left/right bends a held panel
 key_sound = {}           # soft click on VR keyboard key presses
 macro_toolbar = {}       # vertical copy/paste macro toolbar beside each panel
 left_handed = {}         # watch on the right hand, pointer on the left
@@ -174,6 +179,7 @@ addons = {}              # add-ons in the addons folder to start with UFOverlay 
             self.boot_anim,
             self.block_input,
             self.smoothing,
+            self.stick_curve,
             self.key_sound,
             self.macro_toolbar,
             self.left_handed,

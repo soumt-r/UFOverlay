@@ -36,6 +36,7 @@ spawn_distance = "New panel distance"
 scroll_speed = "Scroll speed"
 push_speed = "Push / pull speed"    # stick while holding a panel
 smoothing = "Jitter smoothing"
+stick_curve = "Bend held panels with the stick"
 block_input = "Block game input while pointing"
 key_sound = "Keyboard sound"                 # soft click on VR keyboard keys
 macro_toolbar = "Side macro toolbar"         # vertical copy/paste toolbar beside panels
@@ -65,6 +66,10 @@ switch = "Switch / swap"            # show another source here, or swap panels
 lock = "Lock (view only)"
 unlock = "Unlock"
 close = "Close"
+options = "Panel options"
+flat = "Flat"
+gentle = "Slight curve"
+strong = "Strong curve"
 
 [side_toolbar]                      # tooltips on the vertical macro toolbar
 copy = "Copy (Ctrl+C)"

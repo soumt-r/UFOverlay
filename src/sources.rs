@@ -25,7 +25,10 @@ impl Source {
     /// Screen rectangle the captured image corresponds to (physical px).
     pub fn screen_rect(&self) -> Option<RECT> {
         match self {
-            Source::Monitor { rect, .. } => Some(*rect),
+            // Asked fresh each time: resolution, scale and arrangement can
+            // change while the panel is open, and a stale rect sends clicks
+            // to the wrong place.
+            Source::Monitor { hmon, rect, .. } => Some(monitor_rect(*hmon).unwrap_or(*rect)),
             Source::Window { hwnd, .. } => window_bounds(*hwnd),
         }
     }
@@ -77,6 +80,12 @@ pub fn window_bounds(hwnd: HWND) -> Option<RECT> {
         DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).ok()?;
     }
     Some(r)
+}
+
+/// A monitor's current desktop rectangle, if the handle is still valid.
+pub fn monitor_rect(hmon: HMONITOR) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(hmon, &mut mi) }.as_bool().then_some(mi.rcMonitor)
 }
 
 pub fn monitors() -> Vec<Source> {

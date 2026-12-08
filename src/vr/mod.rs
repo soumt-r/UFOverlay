@@ -386,6 +386,29 @@ impl Vr {
         (e == 0).then_some(m)
     }
 
+    /// Where a ray (standing space) meets the overlay, curvature included:
+    /// (distance, u, v) with u, v in the overlay's mouse-scale units.
+    pub fn intersect(&self, h: Handle, origin: [f32; 3], dir: [f32; 3]) -> Option<(f32, f32, f32)> {
+        #[repr(C)]
+        struct Params {
+            source: [f32; 3],
+            direction: [f32; 3],
+            origin: i32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct Results {
+            point: [f32; 3],
+            normal: [f32; 3],
+            uv: [f32; 2],
+            distance: f32,
+        }
+        let mut p = Params { source: origin, direction: dir, origin: ORIGIN_STANDING };
+        let mut r = Results::default();
+        let hit = vcall!(self.ov, ov::ComputeOverlayIntersection, fn(Handle, *mut Params, *mut Results) -> bool, h, &mut p, &mut r);
+        hit.then_some((r.distance, r.uv[0], r.uv[1]))
+    }
+
     pub fn show(&self, h: Handle) {
         vcall!(self.ov, ov::ShowOverlay, fn(Handle) -> i32, h);
     }
@@ -601,5 +624,96 @@ impl EncodeWideNul for std::ffi::OsStr {
     fn encode_wide_nul(&self) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
         self.encode_wide().chain(std::iter::once(0)).collect()
+    }
+}
+
+#[cfg(test)]
+mod probe {
+    use super::*;
+
+    /// Needs SteamVR running: prints how OpenVR bends a curved overlay and
+    /// which way its intersection UVs run.
+    #[test]
+    #[ignore]
+    fn curve_probe() {
+        let vr = Vr::init().expect("SteamVR");
+        let h = vr.create_overlay("ufoverlay.probe.curve", "probe").expect("overlay");
+        vr.set_width(h, 1.0);
+        vr.set_input_mouse(h, 1000.0, 500.0);
+        let mut m = Mat34::identity();
+        m.m[1][3] = 1.0;
+        m.m[2][3] = -2.0;
+        vr.set_transform_absolute(h, &m);
+        vr.show(h);
+        for c in [0.0f32, 0.1, 0.25] {
+            vr.set_curvature(h, c);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            for (x, y) in [(0.0, 250.0), (250.0, 250.0), (500.0, 250.0), (1000.0, 250.0), (500.0, 0.0), (500.0, 500.0)] {
+                let p = vr.transform_for_coords(h, Vec2 { x, y }).map(|t| [t.m[0][3], t.m[1][3], t.m[2][3]]);
+                println!("c={c} coords ({x},{y}) -> {p:?}");
+            }
+            for (tx, ty) in [(0.0f32, 1.0f32), (0.3, 1.0), (-0.3, 1.0), (0.0, 1.15)] {
+                let d = [tx, ty - 1.0, -2.0];
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let r = vr.intersect(h, [0.0, 1.0, 0.0], [d[0] / l, d[1] / l, d[2] / l]);
+                println!("c={c} ray to ({tx},{ty},-2) -> {r:?}");
+            }
+        }
+        vr.destroy_overlay(h);
+    }
+
+    /// Needs SteamVR and UFOverlay running: prints each panel overlay's curvature.
+    #[test]
+    #[ignore]
+    fn live_panel_curvature() {
+        let vr = Vr::init().expect("SteamVR");
+        for id in 1..=4 {
+            let key = std::ffi::CString::new(format!("ufo.panel.{id}")).unwrap();
+            let mut h: Handle = 0;
+            let e = vcall!(vr.ov, ov::FindOverlay, fn(*const c_char, *mut Handle) -> i32, key.as_ptr(), &mut h);
+            if e != 0 {
+                continue;
+            }
+            let mut c = -1.0f32;
+            vcall!(vr.ov, ov::GetOverlayCurvature, fn(Handle, *mut f32) -> i32, h, &mut c);
+            println!("ufo.panel.{id}: curvature {c}");
+        }
+    }
+
+    /// Needs SteamVR running: our curved-panel hit distance must match
+    /// OpenVR's own intersection for the same curvature.
+    #[test]
+    #[ignore]
+    fn curve_matches_openvr() {
+        use crate::math::{ray_curved, V3};
+        let vr = Vr::init().expect("SteamVR");
+        let h = vr.create_overlay("ufoverlay.probe.curve2", "probe").expect("overlay");
+        let (w, hh) = (1.2f32, 0.6f32);
+        vr.set_width(h, w);
+        vr.set_input_mouse(h, 1200.0, 600.0);
+        let mut m = Mat34::identity();
+        m.m[1][3] = 1.0;
+        m.m[2][3] = -1.5;
+        vr.set_transform_absolute(h, &m);
+        vr.show(h);
+        let tf = m;
+        let mut worst = 0.0f32;
+        for k in [0.15f32, 0.35, 0.6] {
+            vr.set_curvature(h, k / 2.0);
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let r = w / (k * std::f32::consts::PI);
+            for (tx, ty) in [(0.0f32, 1.0f32), (0.25, 1.1), (-0.45, 0.9), (0.5, 1.2), (-0.2, 1.25)] {
+                let d = V3(tx, ty - 1.0, -1.5).norm();
+                let ours = ray_curved(V3(0., 1., 0.), d, &tf, w, hh, r).map(|x| x.0);
+                let theirs = vr.intersect(h, [0.0, 1.0, 0.0], [d.0, d.1, d.2]).map(|x| x.0);
+                println!("k={k} ray ({tx},{ty}) ours {ours:?} openvr {theirs:?}");
+                if let (Some(a), Some(b)) = (ours, theirs) {
+                    worst = worst.max((a - b).abs());
+                }
+            }
+        }
+        vr.destroy_overlay(h);
+        println!("worst distance difference: {worst:.5} m");
+        assert!(worst < 0.003);
     }
 }

@@ -272,6 +272,14 @@ struct Panel {
     src: Source,
     /// The source is an add-on window (no keyboard, no macro toolbar).
     addon: bool,
+    /// Its monitor handle went stale (logged once).
+    monitor_gone: bool,
+    /// How far the panel bends: 0 flat .. 0.63 (fraction of a half circle).
+    curve: f32,
+    /// Curve radius in metres (0 = flat), from `curve` and the width.
+    curve_r: f32,
+    /// The toolbar shows the options row (lock, curvature).
+    tb_opts: bool,
     cap: Capture,
     width_m: f32,
     world: Mat34,
@@ -336,7 +344,17 @@ impl Panel {
     /// top-right edge (centered vertically if the panel is shorter than it).
     fn stb_offset(&self) -> Mat34 {
         let y = (self.height_m() / 2.0 - self.stb_h() / 2.0).max(0.0);
-        Mat34::pitch_translate(0.0, [self.width_m / 2.0 + self.stb_w() / 2.0 + 0.012, y, 0.002])
+        let gap = self.stb_w() / 2.0 + 0.012;
+        if self.curve_r <= 0.0 {
+            return Mat34::pitch_translate(0.0, [self.width_m / 2.0 + gap, y, 0.002]);
+        }
+        // Tangent to the curved right edge, turned to face the same way.
+        let (ex, ez, yaw) = math::curved_edge(self.width_m, self.curve_r);
+        let (s, c) = yaw.sin_cos();
+        let x_axis = V3(c, 0.0, -s);
+        let z_axis = V3(s, 0.0, c);
+        let pos = V3(ex, y, ez) + x_axis * gap + z_axis * 0.002;
+        Mat34::from_axes(x_axis, V3::UP, z_axis, pos)
     }
 }
 
@@ -775,6 +793,11 @@ impl App {
     /// or carried, so the compositor moves them with zero lag).
     fn apply_panel_tf(&mut self, i: usize) {
         self.layout_dirty = true;
+        // `curve` is the share of a half circle the panel bends through, so
+        // resizing keeps its look. OpenVR curvature = width / (2π r) = curve / 2.
+        let p = &mut self.panels[i];
+        p.curve_r = if p.curve > 0.0 { p.width_m / (p.curve * std::f32::consts::PI) } else { 0.0 };
+        self.vr.set_curvature(p.handle, p.curve / 2.0);
         let p = &self.panels[i];
         let off = p.tb_offset();
         let soff = p.stb_offset();
@@ -809,6 +832,8 @@ impl App {
             pinned: p.attached.is_some(),
             locked: p.locked,
             addon: p.addon,
+            options: p.tb_opts,
+            curve: p.curve,
             hover: p.tb_hover,
         }
     }
@@ -897,6 +922,10 @@ impl App {
             id,
             handle,
             addon: is_addon_src(&src),
+            monitor_gone: false,
+            curve: 0.0,
+            curve_r: 0.0,
+            tb_opts: false,
             src,
             cap,
             width_m,
@@ -985,6 +1014,7 @@ impl App {
         let p = &mut self.panels[i];
         p.cap = cap; // the old capture session closes when dropped
         p.addon = is_addon_src(&src);
+        p.monitor_gone = false;
         p.src = src;
         p.dirty = false;
         p.last_submit = ago(Duration::from_secs(1));
@@ -1041,6 +1071,7 @@ impl App {
                     width: p.width_m,
                     live: p.live,
                     locked: p.locked,
+                    curve: p.curve,
                     world: mat_to_12(&world),
                     attached: p.attached.map(|(h, m)| (h, mat_to_12(&m))),
                 }
@@ -1100,6 +1131,7 @@ impl App {
             if let Some(i) = self.spawn_at(src, mat_from_12(&sv.world), Some(sv.width)) {
                 self.panels[i].live = sv.live;
                 self.panels[i].locked = sv.locked;
+                self.panels[i].curve = sv.curve;
                 self.panels[i].attached = sv.attached.map(|(h, m)| (h, mat_from_12(&m)));
                 self.apply_panel_tf(i);
             }
@@ -1218,6 +1250,7 @@ impl App {
                     self.pop(tb, w, 1.0);
                 } else {
                     self.vr.hide(tb);
+                    self.panels[i].tb_opts = false; // main row again next time
                 }
                 self.panels[i].tb_on = want;
             }
@@ -1341,6 +1374,7 @@ impl App {
                         settings::Id::BootAnim => self.cfg.boot_anim,
                         settings::Id::Autostart => self.autostart,
                         settings::Id::BlockInput => self.cfg.block_input,
+                        settings::Id::StickCurve => self.cfg.stick_curve,
                         settings::Id::WristLock => self.cfg.wrist_lock,
                         settings::Id::KeySound => self.cfg.key_sound,
                         settings::Id::MacroToolbar => self.cfg.macro_toolbar,
@@ -1447,6 +1481,7 @@ impl App {
                     }
                 }
                 Some(Id::MacroToolbar) => self.cfg.macro_toolbar = !self.cfg.macro_toolbar,
+                Some(Id::StickCurve) => self.cfg.stick_curve = !self.cfg.stick_curve,
                 Some(Id::LeftHanded) => {
                     self.cfg.left_handed = !self.cfg.left_handed;
                     // The watch moves hands: forget the old spot, re-derive it.
@@ -1713,7 +1748,12 @@ impl App {
         if !self.all_hidden {
             for p in &self.panels {
                 let tf = self.panel_tf(p);
-                consider(Target::Panel(p.id, 0., 0.), ray_quad(o, d, &tf, p.width_m, p.height_m()));
+                let hit = if p.curve_r > 0.0 {
+                    math::ray_curved(o, d, &tf, p.width_m, p.height_m(), p.curve_r)
+                } else {
+                    ray_quad(o, d, &tf, p.width_m, p.height_m())
+                };
+                consider(Target::Panel(p.id, 0., 0.), hit);
                 if p.tb_on {
                     consider(Target::Toolbar(p.id, 0., 0.), ray_quad(o, d, &tf.mul(&p.tb_offset()), p.tb_w(), p.tb_h()));
                 }
@@ -1942,10 +1982,19 @@ impl App {
         // ---- holding a panel: stick pushes it away / pulls it closer
         if let Some(held) = self.hands[h].holding {
             if let Held::Panel(id) = held {
-                let sy = self.hands[h].stick.1;
+                let (sx, sy) = self.hands[h].stick;
                 if let Some(i) = self.panel_idx(id) {
                     self.panels[i].boost_until = now + Duration::from_secs_f32(self.cfg.boost_secs);
-                    if self.zoom.is_none() && sy.abs() > 0.15 {
+                    // Opt-in: stick left/right bends the panel. Only when sideways
+                    // clearly wins, so pushing it away doesn't bend it by accident.
+                    let bending = self.cfg.stick_curve && self.zoom.is_none() && sx.abs() > 0.4 && sx.abs() > sy.abs() * 1.5;
+                    if bending {
+                        let c = (self.panels[i].curve + sx * 0.35 * dt).clamp(0.0, 0.63);
+                        if c != self.panels[i].curve {
+                            self.panels[i].curve = c;
+                            self.apply_panel_tf(i);
+                        }
+                    } else if self.zoom.is_none() && sy.abs() > 0.15 {
                         if let Some((hh, mut rel)) = self.panels[i].held {
                             let t = rel.pos();
                             let dist = t.len();
@@ -2068,6 +2117,19 @@ impl App {
                         self.redraw_toolbar(i);
                     }
                     Some(ui::Action::Switch) => self.open_switch_menu(id),
+                    Some(ui::Action::Options) => {
+                        self.panels[i].tb_opts = !self.panels[i].tb_opts;
+                        self.redraw_toolbar(i);
+                    }
+                    Some(a @ (ui::Action::Flat | ui::Action::Gentle | ui::Action::Strong)) => {
+                        self.panels[i].curve = match a {
+                            ui::Action::Gentle => ui::CURVE_GENTLE,
+                            ui::Action::Strong => ui::CURVE_STRONG,
+                            _ => 0.0,
+                        };
+                        self.apply_panel_tf(i);
+                        self.redraw_toolbar(i);
+                    }
                     Some(ui::Action::Lock) => {
                         self.panels[i].locked = !self.panels[i].locked;
                         self.layout_dirty = true;
@@ -2368,10 +2430,42 @@ impl App {
         }
     }
 
+    /// Keep each monitor panel's remembered rect current (labels, layout
+    /// matching) and log display changes, which used to skew clicks.
+    fn refresh_monitor_rects(&mut self) {
+        for p in &mut self.panels {
+            let Source::Monitor { hmon, rect, .. } = &mut p.src else { continue };
+            match sources::monitor_rect(*hmon) {
+                Some(r) if r != *rect => {
+                    log!(
+                        "panel {}: monitor moved/resized {},{} {}x{} -> {},{} {}x{}",
+                        p.id,
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top
+                    );
+                    *rect = r;
+                }
+                Some(_) => {}
+                None if !p.monitor_gone => {
+                    log!("panel {}: monitor handle no longer valid", p.id);
+                    p.monitor_gone = true;
+                }
+                None => {}
+            }
+        }
+    }
+
     // ------------------------------------------------------------- wrist
 
     fn slow_tick(&mut self) {
         self.addons.reap();
+        self.refresh_monitor_rects();
         for h in 0..2 {
             let dev = self.vr.pose_device(self.act.aim, self.hands[h].src).unwrap_or_else(|| self.vr.controller_index(h == LEFT));
             if dev != self.hands[h].dev {
