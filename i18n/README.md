@@ -47,8 +47,8 @@ rows = [
   "esc grave 1 2 3 4 5 6 7 8 9 0 minus equal backspace",
   "tab:1.5 q w e r t z u i o p lbracket rbracket backslash:1.5",
   "caps:1.75 a s d f g h j k l semicolon quote enter:2.25",
-  "shift:2.25 y x c v b n m comma period slash up delete:1.75",
-  "ctrl:1.5 alt:1.5 space:7 left down right close:2",
+  "shift:1.75 y x c v b n m comma period slash up delete:2.25",
+  "ctrl:1.25 fn:1.25 alt:1.25 space:7 left down right close:1.25",
 ]
 
 [ime]                       # optional: an IME toggle key (한/영, 半/全 …), use `ime` in a row
@@ -60,6 +60,17 @@ legends_big_when_on = true  # legends big / Latin small while native input is on
 
 [legends]                   # optional second character(s): [normal, with Shift]
 q = ["ㅂ", "ㅃ"]
+```
+
+The `fn` key switches the next key to its Fn layer. By default the number
+row becomes F1–F12, the arrows become PgUp / Home / PgDn / End, Delete becomes
+Insert and Alt becomes Win. A `[fn]` table changes single keys and keeps the
+rest; `""` takes a key off the layer:
+
+```toml
+[fn]
+grave = "esc"          # any key name or 0xVK=Label
+delete = ""            # Delete stays Delete
 ```
 
 Keys send Windows virtual-key codes, so the system IME / layout turns them into
@@ -75,6 +86,8 @@ logged); it never breaks the keyboard.
 | `grave` `minus` `equal` | `` ` `` `-` `=` | `lbracket` `rbracket` `backslash` | `[` `]` `\` |
 | `semicolon` `quote` | `;` `'` | `comma` `period` `slash` | `,` `.` `/` |
 | `up` `down` `left` `right` | arrows | `home` `end` `pgup` `pgdn` | navigation |
+| `f1` … `f12` | function keys | `insert` | Insert |
+| `fn` | Fn layer for the next key (see `[fn]`) | `win` | sticky Windows key |
 | `ime` | IME toggle (from `[ime]`) | `close` | closes the keyboard |
 
 Anything else: `0xVK=Label[:width]` with a

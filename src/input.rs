@@ -84,18 +84,22 @@ fn scan(vk: VIRTUAL_KEY) -> u16 {
 
 /// Press one virtual key with optional modifiers (VK codes, so the Korean IME
 /// composes Hangul exactly like a physical keyboard).
-pub fn key_press(vk: u16, extended: bool, shift: bool, ctrl: bool, alt: bool) {
+pub fn key_press(vk: u16, extended: bool, shift: bool, ctrl: bool, alt: bool, win: bool) {
     let ext = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-    let mut ev = Vec::with_capacity(8);
-    let mods: Vec<VIRTUAL_KEY> = [(ctrl, VK_CONTROL), (alt, VK_MENU), (shift, VK_SHIFT)].iter().filter(|m| m.0).map(|m| m.1).collect();
+    let mut ev = Vec::with_capacity(10);
+    let mods: Vec<VIRTUAL_KEY> =
+        [(win, VK_LWIN), (ctrl, VK_CONTROL), (alt, VK_MENU), (shift, VK_SHIFT)].iter().filter(|m| m.0).map(|m| m.1).collect();
+    // The Windows key is an extended key; without the flag its scan code
+    // reads as something else to apps that look at scan codes.
+    let mod_ext = |m: VIRTUAL_KEY| if m == VK_LWIN { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     for &m in &mods {
-        ev.push(key(m, scan(m), KEYBD_EVENT_FLAGS(0)));
+        ev.push(key(m, scan(m), mod_ext(m)));
     }
     let v = VIRTUAL_KEY(vk);
     ev.push(key(v, scan(v), ext));
     ev.push(key(v, scan(v), KEYBD_EVENT_FLAGS(ext.0 | KEYEVENTF_KEYUP.0)));
     for &m in mods.iter().rev() {
-        ev.push(key(m, scan(m), KEYEVENTF_KEYUP));
+        ev.push(key(m, scan(m), KEYBD_EVENT_FLAGS(mod_ext(m).0 | KEYEVENTF_KEYUP.0)));
     }
     send(&ev);
 }

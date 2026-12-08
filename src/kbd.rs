@@ -21,6 +21,10 @@ pub enum KeyKind {
     Shift,
     Ctrl,
     Alt,
+    /// Sticky Windows key (Win+E, Win+V …); reached through the Fn layer.
+    Win,
+    /// One-shot layer: the next key sends its `fn_key` (F1–F12, Home …).
+    Fn,
     Close,
 }
 
@@ -35,7 +39,41 @@ pub struct KeyDef {
     pub width: f32,
     /// Label came from the layout file (`0xVK=Label`): drawn in the layout font.
     pub custom: bool,
+    /// What the key becomes while Fn is on: (label, kind).
+    pub fn_key: Option<(&'static str, KeyKind)>,
 }
+
+impl KeyDef {
+    /// The kind this key sends right now.
+    pub fn kind_with(&self, fn_on: bool) -> KeyKind {
+        match self.fn_key {
+            Some((_, k)) if fn_on => k,
+            _ => self.kind,
+        }
+    }
+}
+
+/// Fn layer used unless a layout's `[fn]` table says otherwise.
+const FN_DEFAULT: &[(&str, &str)] = &[
+    ("1", "f1"),
+    ("2", "f2"),
+    ("3", "f3"),
+    ("4", "f4"),
+    ("5", "f5"),
+    ("6", "f6"),
+    ("7", "f7"),
+    ("8", "f8"),
+    ("9", "f9"),
+    ("0", "f10"),
+    ("minus", "f11"),
+    ("equal", "f12"),
+    ("up", "pgup"),
+    ("down", "pgdn"),
+    ("left", "home"),
+    ("right", "end"),
+    ("delete", "insert"),
+    ("alt", "win"),
+];
 
 #[derive(Debug)]
 pub struct Layout {
@@ -124,12 +162,21 @@ fn catalog(name: &str) -> Option<(&'static str, &'static str, KeyKind)> {
         "end" => ("End", "End", ext(0x23)),
         "pgup" => ("PgUp", "PgUp", ext(0x21)),
         "pgdn" => ("PgDn", "PgDn", ext(0x22)),
+        "insert" => ("Ins", "Ins", ext(0x2D)),
+        "win" => ("Win", "Win", Win),
+        "fn" => ("Fn", "Fn", Fn),
         "ime" => ("", "", Ime),
         "shift" => ("Shift", "Shift", Shift),
         "ctrl" => ("Ctrl", "Ctrl", Ctrl),
         "alt" => ("Alt", "Alt", Alt),
         "close" => ("Close", "Close", Close),
         _ => {
+            // F1–F12.
+            if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=12).contains(n)) {
+                const F: [&str; 12] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+                let l = F[n as usize - 1];
+                return Some((l, l, vk(0x6F + n)));
+            }
             // Single letters a–z.
             let b = name.as_bytes();
             if b.len() == 1 && b[0].is_ascii_lowercase() {
@@ -159,10 +206,19 @@ fn parse_token(tok: &str) -> Result<KeyDef, String> {
         let (hex, label) = rest.split_once('=').ok_or_else(|| format!("{tok}: expected 0xVK=Label"))?;
         let code = u16::from_str_radix(hex, 16).map_err(|_| format!("{tok}: bad key code"))?;
         let label = leak(label);
-        return Ok(KeyDef { label, shifted: label, legend: "", legend_shifted: "", kind: KeyKind::Vk(code, false), width, custom: true });
+        return Ok(KeyDef {
+            label,
+            shifted: label,
+            legend: "",
+            legend_shifted: "",
+            kind: KeyKind::Vk(code, false),
+            width,
+            custom: true,
+            fn_key: None,
+        });
     }
     let (label, shifted, kind) = catalog(body).ok_or_else(|| format!("unknown key name {body:?}"))?;
-    Ok(KeyDef { label, shifted, legend: "", legend_shifted: "", kind, width, custom: false })
+    Ok(KeyDef { label, shifted, legend: "", legend_shifted: "", kind, width, custom: false, fn_key: None })
 }
 
 pub fn parse(code: &str, src: &str) -> Result<Layout, String> {
@@ -205,6 +261,32 @@ pub fn parse(code: &str, src: &str) -> Result<Layout, String> {
                     k.legend = normal;
                     k.legend_shifted = shifted;
                 }
+            }
+        }
+    }
+    // Fn layer: built-in defaults, then [fn] (name = "target", "" = none).
+    let mut fn_map: Vec<(String, String)> = FN_DEFAULT.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    if let Some(tab) = tinytoml::get(&t, "fn").and_then(Value::as_table) {
+        for (name, v) in tab {
+            let target = v.as_str().ok_or_else(|| format!("fn.{name} must be a string"))?;
+            fn_map.retain(|e| e.0 != *name);
+            fn_map.push((name.to_string(), target.to_string()));
+        }
+    }
+    for (name, target) in &fn_map {
+        let Some((label, ..)) = catalog(name) else { return Err(format!("[fn] has unknown key {name:?}")) };
+        let to = if target.is_empty() {
+            None
+        } else {
+            let d = parse_token(target)?;
+            if matches!(d.kind, KeyKind::Fn | KeyKind::Ime | KeyKind::Close) {
+                return Err(format!("fn.{name}: {target} can't be on the Fn layer"));
+            }
+            Some((d.label, d.kind))
+        };
+        for k in l.rows.iter_mut().flatten() {
+            if !k.custom && k.label == label {
+                k.fn_key = to;
             }
         }
     }
@@ -302,5 +384,29 @@ rows = [
         assert!(parse("x", "rows = [\"q:15\"]\n[legends]\nnope = [\"x\"]").unwrap_err().contains("legend"));
         let ok = parse("x", "rows = [\"0x41=A:14 close\"]").unwrap();
         assert_eq!(ok.rows[0][0].kind, KeyKind::Vk(0x41, false));
+    }
+
+    #[test]
+    fn fn_layer_defaults_and_overrides() {
+        for l in layouts() {
+            let keys: Vec<&KeyDef> = l.rows.iter().flatten().collect();
+            assert!(keys.iter().any(|k| k.kind == KeyKind::Fn), "{} has no Fn key", l.code);
+            let one = keys.iter().find(|k| k.label == "1").unwrap();
+            assert_eq!(one.fn_key, Some(("F1", KeyKind::Vk(0x70, false))));
+            assert_eq!(one.kind_with(false), KeyKind::Vk(0x31, false));
+            let eq = keys.iter().find(|k| k.label == "=").unwrap();
+            assert_eq!(eq.fn_key.unwrap().1, KeyKind::Vk(0x7B, false));
+            let left = keys.iter().find(|k| k.label == "←").unwrap();
+            assert_eq!(left.fn_key, Some(("Home", KeyKind::Vk(0x24, true))));
+            let alt = keys.iter().find(|k| k.kind == KeyKind::Alt).unwrap();
+            assert_eq!(alt.kind_with(true), KeyKind::Win);
+        }
+        // [fn] replaces or removes single entries; the rest stay.
+        let l = parse("x", "rows = [\"1 2 q:13\"]\n[fn]\n1 = \"0x41=A\"\n2 = \"\"\nq = \"esc\"").unwrap();
+        assert_eq!(l.rows[0][0].fn_key, Some(("A", KeyKind::Vk(0x41, false))));
+        assert_eq!(l.rows[0][1].fn_key, None);
+        assert_eq!(l.rows[0][2].fn_key.unwrap().0, "Esc");
+        assert!(parse("x", "rows = [\"q:15\"]\n[fn]\nq = \"close\"").is_err());
+        assert!(parse("x", "rows = [\"q:15\"]\n[fn]\nq = \"f13\"").is_err());
     }
 }

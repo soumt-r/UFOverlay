@@ -1087,10 +1087,31 @@ pub fn key_highlight_strip(k: &Key, pressed: bool) -> Canvas {
     c
 }
 
+#[derive(Default)]
 pub struct KbMods {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+    pub win: bool,
+    /// Fn layer for the next key.
+    pub fn_on: bool,
+}
+
+impl KbMods {
+    pub fn any(&self) -> bool {
+        self.shift || self.ctrl || self.alt || self.win || self.fn_on
+    }
+
+    /// `d` shows and sends its Fn-layer key: while Fn is on, and while that
+    /// key is a modifier that is still on (Win), so it stays lit and a second
+    /// press turns it off.
+    pub fn uses_fn(&self, d: &crate::kbd::KeyDef) -> bool {
+        self.fn_on || (self.win && matches!(d.fn_key, Some((_, KeyKind::Win))))
+    }
+
+    pub fn kind_of(&self, d: &crate::kbd::KeyDef) -> KeyKind {
+        d.kind_with(self.uses_fn(d))
+    }
 }
 
 /// Draws the keyboard for the focused window's IME. Keys with a legend (e.g.
@@ -1111,10 +1132,13 @@ pub fn keyboard(keys: &[Key], layout: &Layout, m: &KbMods, ime: ImeState) -> Can
         let x = KB_PAD as f32 + k.x * u + 4.0;
         let y = KB_PAD as f32 + k.y * u + 4.0;
         let (w, h) = (d.width * u - 8.0, u - 8.0);
-        let on = match d.kind {
+        let fn_face = if m.uses_fn(d) { d.fn_key.map(|f| f.0) } else { None };
+        let on = match m.kind_of(d) {
             KeyKind::Shift => m.shift,
             KeyKind::Ctrl => m.ctrl,
             KeyKind::Alt => m.alt,
+            KeyKind::Win => m.win,
+            KeyKind::Fn => m.fn_on,
             KeyKind::Ime => ime.native,
             _ => false,
         };
@@ -1132,7 +1156,10 @@ pub fn keyboard(keys: &[Key], layout: &Layout, m: &KbMods, ime: ImeState) -> Can
         let (xi, yi, wi, hi) = (x as i32, y as i32, w as i32, h as i32);
         let latin = if m.shift { d.shifted } else { d.label };
         let legend = if m.shift { d.legend_shifted } else { d.legend };
-        if d.kind == KeyKind::Ime {
+        if let Some(t) = fn_face {
+            let px = if t.chars().count() > 2 { 22 } else { 30 };
+            labels.push(label(xi, yi, wi, hi, t, px, fg, Align::Center, false));
+        } else if d.kind == KeyKind::Ime {
             let (name, on_txt, off_txt) = layout.ime.unwrap_or((d.label, d.label, d.label));
             let mode = if ime.native { on_txt } else { off_txt };
             labels.push(with_face(label(xi, yi + 10, wi, hi - 10, mode, 34, fg, Align::Center, true), face));
@@ -1155,7 +1182,7 @@ pub fn keyboard(keys: &[Key], layout: &Layout, m: &KbMods, ime: ImeState) -> Can
             } else {
                 None
             };
-            let px = if t.chars().count() > 2 { 22 } else { 30 };
+            let px = if t.chars().count() > 2 || d.kind == KeyKind::Fn { 22 } else { 30 };
             labels.push(with_face(label(xi, yi, wi, hi, t, px, fg, Align::Center, false), f));
         }
     }
@@ -1336,6 +1363,17 @@ mod tests {
     /// Regenerates the README screenshots in docs/images
     /// (`cargo test docs_images -- --ignored`, then `python tools/compress_png.py docs/images`).
     #[test]
+    fn win_stays_on_its_key_after_fn() {
+        let layout = crate::kbd::for_lcid(0x09);
+        let alt = layout.rows.iter().flatten().find(|k| k.kind == KeyKind::Alt).unwrap();
+        let one = layout.rows.iter().flatten().find(|k| k.label == "1").unwrap();
+        let m = KbMods { win: true, ..KbMods::default() };
+        assert_eq!(m.kind_of(alt), KeyKind::Win, "lit Win key, a second press turns it off");
+        assert_eq!(m.kind_of(one), KeyKind::Vk(0x31, false), "other keys are back on their own layer");
+        assert_eq!(KbMods::default().kind_of(alt), KeyKind::Alt);
+    }
+
+    #[test]
     #[ignore]
     fn docs_images() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs").join("images");
@@ -1381,7 +1419,7 @@ mod tests {
             })
             .collect();
         save("settings.png", &settings(&rows, 0, Some(SetHit::Plus(2))).0);
-        let mods = KbMods { shift: false, ctrl: false, alt: false };
+        let mods = KbMods::default();
         for (name, lcid, native) in [("keyboard_ko.png", 0x12u16, true), ("keyboard_ja.png", 0x11, true)] {
             let layout = crate::kbd::for_lcid(lcid);
             save(name, &keyboard(&keyboard_keys(layout), layout, &mods, ImeState { lcid, native }));
@@ -1492,7 +1530,7 @@ mod tests {
             &dir.join("side_toolbar.png"),
             &side_toolbar(&SideToolbarState { hover: Some(SideAction::Paste), active: Some(SideAction::Copy) }).0,
         );
-        let mods = KbMods { shift: false, ctrl: false, alt: false };
+        let mods = KbMods::default();
         for (name, lcid, native) in [("ko_han", 0x12u16, true), ("ko_eng", 0x12, false), ("ja_on", 0x11, true), ("en", 0x09, false)] {
             let layout = crate::kbd::for_lcid(lcid);
             write_png(
@@ -1500,6 +1538,11 @@ mod tests {
                 &keyboard(&keyboard_keys(layout), layout, &mods, ImeState { lcid, native }),
             );
         }
+        let layout = crate::kbd::for_lcid(0x12);
+        write_png(
+            &dir.join("keyboard_fn.png"),
+            &keyboard(&keyboard_keys(layout), layout, &KbMods { fn_on: true, ..KbMods::default() }, ImeState { lcid: 0x12, native: false }),
+        );
         for code in ["ja", "en"] {
             crate::i18n::set(code);
             write_png(&dir.join(format!("menu_{code}.png")), &menu(&items, None, false, tr("menu.prompt")).0);
