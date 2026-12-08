@@ -5,7 +5,6 @@
 //! rebuild needed. Code asks for stable ids (`tr("menu.refresh")`); a missing
 //! entry falls back to English, then to the id itself.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -17,7 +16,28 @@ pub struct Pack {
     pub name: &'static str,
     pub font: &'static str,
     pub lcids: Vec<u16>,
-    map: HashMap<&'static str, &'static str>,
+    map: Strings,
+}
+
+/// "section.key" → text, sorted by id for binary search. A HashMap would
+/// pull in hashing and random seeding for a few hundred short strings.
+#[derive(Default)]
+pub struct Strings(Vec<(&'static str, &'static str)>);
+
+impl Strings {
+    fn insert(&mut self, k: &'static str, v: &'static str) {
+        match self.0.binary_search_by(|e| e.0.cmp(k)) {
+            Ok(i) => self.0[i].1 = v,
+            Err(i) => self.0.insert(i, (k, v)),
+        }
+    }
+    pub fn get(&self, k: &str) -> Option<&&'static str> {
+        self.0.binary_search_by(|e| e.0.cmp(k)).ok().map(|i| &self.0[i].1)
+    }
+    #[cfg(test)]
+    pub fn keys(&self) -> impl Iterator<Item = &&'static str> {
+        self.0.iter().map(|e| &e.0)
+    }
 }
 
 const BUILTIN: &[(&str, &str)] = &[
@@ -40,7 +60,7 @@ pub fn lcids(v: Option<&Value>) -> Vec<u16> {
 }
 
 /// Flatten every string under every table into "section.key".
-fn flatten(prefix: &str, t: &Table, out: &mut HashMap<&'static str, &'static str>) {
+fn flatten(prefix: &str, t: &Table, out: &mut Strings) {
     for (k, v) in t {
         let id = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
         match v {
@@ -56,7 +76,7 @@ fn flatten(prefix: &str, t: &Table, out: &mut HashMap<&'static str, &'static str
 pub fn parse(code: &str, src: &str) -> Result<Pack, String> {
     let t = tinytoml::parse(src)?;
     let s = |path: &str| tinytoml::get(&t, path).and_then(Value::as_str).map(leak);
-    let mut map = HashMap::new();
+    let mut map = Strings::default();
     for (k, v) in &t {
         if let (false, Value::Table(sub)) = (k == "meta", v) {
             flatten(k, sub, &mut map);
@@ -142,7 +162,7 @@ pub fn tr(id: &'static str) -> &'static str {
 
 /// "1.5 s" / "1.5초" / "1.5秒" from the pack's `settings.seconds` template.
 pub fn seconds(v: f32) -> String {
-    tr("settings.seconds").replace("{v}", &format!("{v:.1}"))
+    tr("settings.seconds").replace("{v}", &crate::num::fixed(v, 1))
 }
 
 #[cfg(test)]

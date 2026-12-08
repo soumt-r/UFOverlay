@@ -2,6 +2,7 @@
 //! Pure data + logic (no drawing, no VR) so it is easy to test.
 
 use crate::config::Config;
+use crate::num::Clampf;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Id {
@@ -110,14 +111,14 @@ pub fn format(id: Id, v: f32) -> String {
             k => crate::i18n::languages().get(k - 1).map(|l| l.1.to_string()).unwrap_or_default(),
         },
         Id::Alpha => format!("{}%", (v * 100.0).round() as i32),
-        Id::Spawn => format!("{v:.2} m"),
-        Id::Scroll | Id::Push => format!("×{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string(),
+        Id::Spawn => format!("{} m", crate::num::fixed(v, 2)),
+        Id::Scroll | Id::Push => format!("×{}", crate::num::trim(v, 2)),
         Id::WristSize => {
             let cm = v * 100.0;
             if (cm - cm.round()).abs() < 0.05 {
                 format!("{} cm", cm.round() as i32)
             } else {
-                format!("{cm:.1} cm")
+                format!("{} cm", crate::num::fixed(cm, 1))
             }
         }
         _ => String::new(),
@@ -142,7 +143,7 @@ pub fn step(cfg: &mut Config, id: Id, dir: i32) {
     } else {
         snapped + dir as f32 * step
     };
-    let v = next.clamp(min, max);
+    let v = next.clampf(min, max);
     match id {
         Id::FpsMin => cfg.fps_min = v.round() as u32,
         Id::FpsMax => cfg.fps_max = v.round() as u32,

@@ -10,8 +10,6 @@
 //! arrays of tables, dates. `cargo test` checks every shipped file against the
 //! real `toml` crate, so this reader can't silently drift from the standard.
 
-use std::collections::BTreeMap;
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Str(String),
@@ -22,7 +20,64 @@ pub enum Value {
     Table(Table),
 }
 
-pub type Table = BTreeMap<String, Value>;
+/// Keys in file order. A plain list, not a map: tables here hold a few
+/// dozen keys at most, and a BTreeMap costs ~8 KB of exe for nothing.
+#[derive(Clone, Debug, Default)]
+pub struct Table(Vec<(String, Value)>);
+
+impl Table {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub fn get(&self, k: &str) -> Option<&Value> {
+        self.0.iter().find(|e| e.0 == k).map(|e| &e.1)
+    }
+    pub fn contains_key(&self, k: &str) -> bool {
+        self.get(k).is_some()
+    }
+    pub fn insert(&mut self, k: String, v: Value) {
+        match self.0.iter_mut().find(|e| e.0 == k) {
+            Some(e) => e.1 = v,
+            None => self.0.push((k, v)),
+        }
+    }
+    /// The value at `k`, inserting an empty table if the key is new.
+    fn table_entry(&mut self, k: &str) -> &mut Value {
+        let i = match self.0.iter().position(|e| e.0 == k) {
+            Some(i) => i,
+            None => {
+                self.0.push((k.to_string(), Value::Table(Table::new())));
+                self.0.len() - 1
+            }
+        };
+        &mut self.0[i].1
+    }
+}
+
+/// Same keys and values, in any order (like TOML itself).
+impl PartialEq for Table {
+    fn eq(&self, o: &Self) -> bool {
+        self.0.len() == o.0.len() && self.0.iter().all(|(k, v)| o.get(k) == Some(v))
+    }
+}
+
+impl FromIterator<(String, Value)> for Table {
+    fn from_iter<I: IntoIterator<Item = (String, Value)>>(it: I) -> Self {
+        let mut t = Table::new();
+        for (k, v) in it {
+            t.insert(k, v);
+        }
+        t
+    }
+}
+
+impl<'a> IntoIterator for &'a Table {
+    type Item = (&'a String, &'a Value);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (String, Value)>, fn(&'a (String, Value)) -> (&'a String, &'a Value)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|e| (&e.0, &e.1))
+    }
+}
 
 impl Value {
     pub fn as_str(&self) -> Option<&str> {
@@ -301,8 +356,7 @@ impl<'a> P<'a> {
 fn table_at<'a>(root: &'a mut Table, path: &[String], line: usize) -> R<&'a mut Table> {
     let mut cur = root;
     for p in path {
-        let e = cur.entry(p.clone()).or_insert_with(|| Value::Table(Table::new()));
-        cur = match e {
+        cur = match cur.table_entry(p) {
             Value::Table(t) => t,
             _ => return Err(format!("line {line}: {p:?} is not a table")),
         };

@@ -105,7 +105,7 @@ pub fn monitors() -> Vec<Source> {
         let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
     // Primary first, then left-to-right.
-    v.sort_by_key(|(_, r, primary)| (!primary, r.left, r.top));
+    v.sort_unstable_by_key(|(_, r, primary)| (!primary, r.left, r.top));
     v.into_iter().enumerate().map(|(i, (hmon, rect, _))| Source::Monitor { hmon, index: i, rect }).collect()
 }
 

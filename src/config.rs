@@ -2,6 +2,7 @@
 //! Missing file or keys fall back to defaults. The in-VR settings panel writes
 //! the whole file back with `save`.
 
+use crate::num::Clampf;
 use std::path::Path;
 
 #[derive(Clone, Debug)]
@@ -129,16 +130,28 @@ impl Config {
     pub fn sanitize(&mut self) {
         self.fps_min = self.fps_min.clamp(1, 240);
         self.fps_max = self.fps_max.clamp(1, 240).max(self.fps_min);
-        self.boost_secs = self.boost_secs.clamp(0.0, 30.0);
-        self.panel_alpha = self.panel_alpha.clamp(0.05, 1.0);
-        self.spawn_distance_m = self.spawn_distance_m.clamp(0.2, 10.0);
-        self.scroll_speed = self.scroll_speed.clamp(0.05, 10.0);
-        self.push_speed = self.push_speed.clamp(0.1, 10.0);
-        self.wrist_width_m = self.wrist_width_m.clamp(0.03, 0.3);
+        self.boost_secs = self.boost_secs.clampf(0.0, 30.0);
+        self.panel_alpha = self.panel_alpha.clampf(0.05, 1.0);
+        self.spawn_distance_m = self.spawn_distance_m.clampf(0.2, 10.0);
+        self.scroll_speed = self.scroll_speed.clampf(0.05, 10.0);
+        self.push_speed = self.push_speed.clampf(0.1, 10.0);
+        self.wrist_width_m = self.wrist_width_m.clampf(0.03, 0.3);
         self.smoothing = self.smoothing.min(2);
     }
 
     pub fn save(&self, path: &Path) {
+        let _ = std::fs::write(path, self.text());
+    }
+
+    /// One line for the log: the settings without comments.
+    pub fn summary(&self) -> String {
+        self.text().lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
+    }
+
+    /// The ini file's text. Floats go through `num`, not `{}`, to keep the
+    /// std float formatter out of the exe.
+    fn text(&self) -> String {
+        use crate::num::trim;
         let mut s = format!(
             "\
 # UFOverlay settings. The in-VR settings panel (menu → ⚙) edits this file too.
@@ -167,13 +180,13 @@ addons = {}              # add-ons in the addons folder to start with UFOverlay 
 ",
             self.fps_min,
             self.fps_max,
-            self.boost_secs,
-            self.panel_alpha,
-            self.spawn_distance_m,
-            self.scroll_speed,
-            self.push_speed,
+            trim(self.boost_secs, 4),
+            trim(self.panel_alpha, 4),
+            trim(self.spawn_distance_m, 4),
+            trim(self.scroll_speed, 4),
+            trim(self.push_speed, 4),
             self.wrist,
-            self.wrist_width_m,
+            trim(self.wrist_width_m, 4),
             self.wrist_24h,
             self.wrist_lock,
             self.boot_anim,
@@ -188,10 +201,10 @@ addons = {}              # add-ons in the addons folder to start with UFOverlay 
             self.addons.join(", "),
         );
         if let Some(m) = &self.wrist_pose {
-            let vals: Vec<String> = m.iter().map(|v| format!("{v:.4}")).collect();
+            let vals: Vec<String> = m.iter().map(|&v| crate::num::fixed(v, 4)).collect();
             s.push_str(&format!("wrist_pose = {}\n", vals.join(", ")));
         }
-        let _ = std::fs::write(path, s);
+        s
     }
 }
 
