@@ -37,6 +37,7 @@ scroll_speed = "Scroll speed"
 push_speed = "Push / pull speed"    # stick while holding a panel
 smoothing = "Jitter smoothing"
 stick_curve = "Bend held panels with the stick"
+touch_input = "Touch input (drag to scroll)"
 block_input = "Block game input while pointing"
 key_sound = "Keyboard sound"                 # soft click on VR keyboard keys
 macro_toolbar = "Side macro toolbar"         # vertical copy/paste toolbar beside panels
