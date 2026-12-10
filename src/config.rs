@@ -37,6 +37,8 @@ pub struct Config {
     pub smoothing: u32,
     /// Stick left/right bends a held panel.
     pub stick_curve: bool,
+    /// Trigger on a window panel touches instead of left-clicking.
+    pub touch_input: bool,
     /// Watch on the right hand, pointer on the left.
     pub left_handed: bool,
     /// Relaunch elevated (via a scheduled task) so admin windows accept input.
@@ -66,6 +68,7 @@ impl Default for Config {
             block_input: true,
             smoothing: 1,
             stick_curve: false,
+            touch_input: false,
             key_sound: true,
             macro_toolbar: true,
             left_handed: false,
@@ -105,6 +108,7 @@ impl Config {
                 "block_input" => c.block_input = b(),
                 "smoothing" => c.smoothing = v.parse().unwrap_or(c.smoothing),
                 "stick_curve" => c.stick_curve = b(),
+                "touch_input" => c.touch_input = b(),
                 "key_sound" => c.key_sound = b(),
                 "macro_toolbar" => c.macro_toolbar = b(),
                 "left_handed" => c.left_handed = b(),
@@ -170,6 +174,7 @@ boot_anim = {}           # UFO flies in and beams the watch on at startup
 block_input = {}         # hide trigger/grip/stick from the game while pointing at UFOverlay
 smoothing = {}           # pointer / grab jitter filter: 0 off, 1 light, 2 strong
 stick_curve = {}         # stick left/right bends a held panel
+touch_input = {}         # trigger on a window touches instead of clicking (drag to scroll)
 key_sound = {}           # soft click on VR keyboard key presses
 macro_toolbar = {}       # vertical copy/paste macro toolbar beside each panel
 left_handed = {}         # watch on the right hand, pointer on the left
@@ -193,6 +198,7 @@ addons = {}              # add-ons in the addons folder to start with UFOverlay 
             self.block_input,
             self.smoothing,
             self.stick_curve,
+            self.touch_input,
             self.key_sound,
             self.macro_toolbar,
             self.left_handed,

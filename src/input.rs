@@ -1,5 +1,6 @@
-//! Controller → real Windows mouse/keyboard via SendInput.
+//! Controller → real Windows mouse/keyboard via SendInput, or touch (touch mode).
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -52,6 +53,53 @@ pub fn button(x: f32, y: f32, right: bool, down: bool) {
     };
     let (x, y) = to_abs(x, y);
     send(&[mouse(ABS, x, y, 0), mouse(flag, 0, 0, 0)]);
+}
+
+#[derive(Clone, Copy)]
+pub enum Touch {
+    Down,
+    Move,
+    Up,
+}
+
+/// 0 = not tried yet, 1 = ready, 2 = this Windows can't inject touch.
+static TOUCH_STATE: AtomicU8 = AtomicU8::new(0);
+
+/// One injected touch contact at screen pixel (x, y). False if touch can't be
+/// injected here, so the caller can fall back to the mouse.
+pub fn touch(x: f32, y: f32, phase: Touch) -> bool {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::Input::Pointer::*;
+    match TOUCH_STATE.load(Ordering::Relaxed) {
+        0 => {
+            let ok = unsafe { InitializeTouchInjection(1, TOUCH_FEEDBACK_DEFAULT) }.is_ok();
+            TOUCH_STATE.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+            if !ok {
+                return false;
+            }
+        }
+        2 => return false,
+        _ => {}
+    }
+    let held = POINTER_FLAG_INRANGE.0 | POINTER_FLAG_INCONTACT.0;
+    let flags = match phase {
+        Touch::Down => POINTER_FLAG_DOWN.0 | held,
+        Touch::Move => POINTER_FLAG_UPDATE.0 | held,
+        Touch::Up => POINTER_FLAG_UP.0,
+    };
+    let (px, py) = (x.round() as i32, y.round() as i32);
+    let info = POINTER_TOUCH_INFO {
+        pointerInfo: POINTER_INFO {
+            pointerType: PT_TOUCH,
+            pointerFlags: POINTER_FLAGS(flags),
+            ptPixelLocation: POINT { x: px, y: py },
+            ..Default::default()
+        },
+        touchMask: TOUCH_MASK_CONTACTAREA,
+        rcContact: RECT { left: px - 2, top: py - 2, right: px + 2, bottom: py + 2 },
+        ..Default::default()
+    };
+    unsafe { InjectTouchInput(&[info]) }.is_ok()
 }
 
 pub fn wheel(notches_x120: i32) {

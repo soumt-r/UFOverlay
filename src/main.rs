@@ -409,6 +409,7 @@ struct Hand {
     dist: f32,
     holding: Option<Held>,
     mouse_down: Option<bool>, // Some(right?)
+    touching: bool,           // the press is a touch contact, not the left button
     scroll_acc: f32,
     cursor: Handle,
     cursor_on: bool,
@@ -581,6 +582,7 @@ impl App {
                 dist: 0.,
                 holding: None,
                 mouse_down: None,
+                touching: false,
                 scroll_acc: 0.,
                 cursor,
                 cursor_on: false,
@@ -1420,6 +1422,7 @@ impl App {
                         settings::Id::Autostart => self.autostart,
                         settings::Id::BlockInput => self.cfg.block_input,
                         settings::Id::StickCurve => self.cfg.stick_curve,
+                        settings::Id::TouchInput => self.cfg.touch_input,
                         settings::Id::WristLock => self.cfg.wrist_lock,
                         settings::Id::KeySound => self.cfg.key_sound,
                         settings::Id::MacroToolbar => self.cfg.macro_toolbar,
@@ -1527,6 +1530,7 @@ impl App {
                 }
                 Some(Id::MacroToolbar) => self.cfg.macro_toolbar = !self.cfg.macro_toolbar,
                 Some(Id::StickCurve) => self.cfg.stick_curve = !self.cfg.stick_curve,
+                Some(Id::TouchInput) => self.cfg.touch_input = !self.cfg.touch_input,
                 Some(Id::LeftHanded) => {
                     self.cfg.left_handed = !self.cfg.left_handed;
                     // The watch moves hands: forget the old spot, re-derive it.
@@ -2134,7 +2138,12 @@ impl App {
                     if self.mouse_hand == Some(h) {
                         let aim_fwd = self.hands[h].aim.map(|a| a.forward());
                         let may_move = self.drag_gate(h);
-                        if may_move && ((sx - self.last_mouse.0).abs() >= 0.5 || (sy - self.last_mouse.1).abs() >= 0.5) {
+                        if self.hands[h].touching {
+                            // The contact follows in finish_hand, every tick.
+                            if may_move {
+                                self.last_mouse = (sx, sy);
+                            }
+                        } else if may_move && ((sx - self.last_mouse.0).abs() >= 0.5 || (sy - self.last_mouse.1).abs() >= 0.5) {
                             input::move_to(sx, sy);
                             self.last_mouse = (sx, sy);
                         }
@@ -2150,7 +2159,14 @@ impl App {
                                 _ => (sx, sy),
                             };
                             let right = r_down && !trig_down;
-                            input::button(cx, cy, right, true);
+                            // Touch mode: the trigger is a finger (drag scrolls,
+                            // press-and-hold is Windows' own right-click). The
+                            // mouse is the fallback where touch can't be injected.
+                            if !right && self.cfg.touch_input && input::touch(cx, cy, input::Touch::Down) {
+                                self.hands[h].touching = true;
+                            } else {
+                                input::button(cx, cy, right, true);
+                            }
                             self.last_mouse = (cx, cy);
                             self.hands[h].mouse_down = Some(right);
                             self.hands[h].press = aim_fwd.map(|fwd| Press { fwd, dragging: false });
@@ -2338,11 +2354,17 @@ impl App {
             if (right && r_up) || (!right && trig_up) {
                 if self.addon_ptr.holding(h) {
                     self.addon_ptr.button(h, None, right, false);
+                } else if self.hands[h].touching {
+                    input::touch(self.last_mouse.0, self.last_mouse.1, input::Touch::Up);
+                    self.hands[h].touching = false;
                 } else {
                     input::button(self.last_mouse.0, self.last_mouse.1, right, false);
                 }
                 self.hands[h].mouse_down = None;
                 self.hands[h].press = None;
+            } else if self.hands[h].touching {
+                // A held contact must be refreshed or Windows cancels it.
+                input::touch(self.last_mouse.0, self.last_mouse.1, input::Touch::Move);
             }
         }
         self.update_cursor(h);
